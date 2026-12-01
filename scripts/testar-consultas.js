@@ -10,6 +10,7 @@ const admin = require('../src/repositories/admin.repository');
 const faturamento = require('../src/repositories/faturamento.repository');
 const logistica = require('../src/repositories/logistica.repository');
 const servicoFinanceiro = require('../src/services/financeiro.service');
+const followup = require('../src/services/followup.service');
 
 const testes = [
   ['Contas a pagar (tela)', () => pagar.painel({ situacao: 'aberto' })],
@@ -104,6 +105,14 @@ const testes = [
       + ` (R$ ${semBaixa.reduce((t, p) => t + (Number(p.valor) || 0), 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })})`);
     console.log(`       ${lista.length} pagamentos em 90 dias, ${identificados} com a pessoa identificada`
       + ` (${lista.length ? Math.round((identificados / lista.length) * 100) : 0}%)`);
+  }],
+  ['Follow-up de pedidos (outubro e novembro/2026, como na planilha)', async () => {
+    const { totais, resumo } = await followup.painel({ inicio: '2026-10-01', fim: '2026-11-30', pendencia: 'todos' });
+    console.log(`       ${totais.pedidos} pedidos · ${totais.pendentes} pendências · saldo pendente`
+      + ` R$ ${totais.saldo_pendente.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`);
+    for (const s of resumo.filter((r) => r.pedidos > 0)) {
+      console.log(`         ${String(s.pedidos).padStart(5)}  ${s.texto}`);
+    }
   }],
   ['Logística: produtos (30 dias)', async () => {
     const fim = new Date().toISOString().slice(0, 10);

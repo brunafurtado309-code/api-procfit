@@ -467,4 +467,5 @@ async function vendedores(filtros) {
   return recordset;
 }
 
-module.exports = { analise, detalhe, vendedores, FILTROS, TAB_NOTA_FISCAL };
+// montarBase e PEDIDOS_DO_PERIODO também são usados pelo Follow-up de pedidos (followup.repository.js)
+module.exports = { analise, detalhe, vendedores, FILTROS, TAB_NOTA_FISCAL, montarBase, PEDIDOS_DO_PERIODO };

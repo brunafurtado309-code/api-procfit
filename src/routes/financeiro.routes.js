@@ -7,11 +7,16 @@ const despachos = require('../controllers/despachos.controller');
 const pagar = require('../controllers/pagar.controller');
 const clientesCredito = require('../controllers/clientes-credito.controller');
 const visaoGeral = require('../controllers/visao-geral.controller');
+const followup = require('../controllers/followup.controller');
 
 const router = Router();
 
 // Visão geral do financeiro: posição de hoje, entradas x saídas, saúde dos números e prazos
 router.get('/visao-geral', visaoGeral.painel);
+
+// Follow-up de pedidos (a planilha "Pedidos Follow-Up"): status de cada pedido e o Excel
+router.get('/follow-up', followup.painel);
+router.get('/follow-up/excel', followup.excel);
 
 router.get('/resumo', controller.resumo);
 // Pedidos não pagos ainda sem título (somam no Total a receber)
