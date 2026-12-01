@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <script src="/painel/js/sessao.js"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Follow-up de pedidos | Painel financeiro | Belo Norte</title>
+  <link rel="stylesheet" href="css/style.css">
+  <script src="js/modulos.js" defer></script>
+  <script src="js/estado.js" defer></script>
+  <script src="js/paginacao.js" defer></script>
+  <script src="js/pedido.js" defer></script>
+  <script src="js/followup.js" defer></script>
+</head>
+<body>
+  <header class="topo">
+    <div>
+      <p class="marca">Belo Norte</p>
+      <h1>Painel financeiro</h1>
+    </div>
+    <div class="topo-acoes">
+      <nav id="modulos" class="modulos" aria-label="Módulos do painel" hidden></nav>
+      <button id="trocar-chave" class="botao-texto" type="button">Trocar chave</button>
+    </div>
+  </header>
+
+  <!-- Financeiro > Contas a receber > Follow-up de pedidos (dez/2026): a planilha "Pedidos Follow-Up"
+       no painel. Mesmas colunas e mesmos status da planilha. Regras: followup.repository.js -->
+  <main class="conteudo conteudo--largo">
+    <section class="barra-filtros" aria-label="Filtros">
+      <div class="barra-filtros__linha">
+        <form id="form-pesquisa" class="pesquisa" role="search">
+          <label class="campo campo--busca">
+            <span class="sr-only">Encontrar pedido</span>
+            <input id="pesquisa-termo" type="search" maxlength="60" autocomplete="off"
+                   placeholder="Encontrar por pedido, nota, cupom, código ou nome do cliente">
+          </label>
+          <button type="submit">Pesquisar</button>
+          <button id="limpar-pesquisa" type="button" class="botao-secundario" hidden>Limpar</button>
+        </form>
+        <div class="barra-filtros__acoes">
+          <button id="baixar-excel" type="button" class="botao-secundario">Baixar Excel</button>
+        </div>
+      </div>
+
+      <form id="filtros" class="filtros">
+        <label>De <input type="date" id="inicio"></label>
+        <label>até <input type="date" id="fim"></label>
+        <div class="atalhos" id="atalhos" aria-label="Períodos prontos">
+          <button type="button" class="botao-secundario" data-dias="30">Últimos 30 dias</button>
+          <button type="button" class="botao-secundario" data-dias="60">Últimos 60 dias</button>
+          <button type="button" class="botao-secundario" data-dias="90">Últimos 90 dias</button>
+          <button type="button" class="botao-secundario" data-dias="mes">Este mês</button>
+        </div>
+        <label class="campo">
+          <span>Mostrar</span>
+          <select id="filtro-pendencia">
+            <option value="sim">Só pendências</option>
+            <option value="todos">Todos os pedidos</option>
+            <option value="nao">Sem pendência</option>
+          </select>
+        </label>
+        <label class="campo">
+          <span>Entrega</span>
+          <select id="filtro-entrega"><option value="">Todas</option></select>
+        </label>
+        <button type="submit" class="filtros__aplicar">Atualizar</button>
+      </form>
+
+      <div id="marcadores" class="marcadores" hidden></div>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+    </section>
+
+    <div id="painel" hidden>
+      <!-- 1. Quanto precisa de ação e o status de cada pedido (cada cartão filtra a lista) -->
+      <section class="destaque">
+        <div class="painel-topo">
+          <div>
+            <h2>Pendências no período</h2>
+            <span class="etiqueta-tempo">situação hoje dos pedidos do período</span>
+            <p id="total-saldo" class="valor-grande">—</p>
+            <p id="total-explica" class="explica"></p>
+          </div>
+          <dl class="indicadores">
+            <dt>Pedidos no período</dt>
+            <dd id="ind-pedidos">—</dd>
+            <dt>Precisam de ação</dt>
+            <dd id="ind-pendentes">—</dd>
+            <dt>Pendência mais antiga</dt>
+            <dd id="ind-antiga">—</dd>
+          </dl>
+        </div>
+      </section>
+
+      <section class="bloco" aria-labelledby="titulo-status">
+        <div class="bloco-topo">
+          <h2 id="titulo-status">Status dos pedidos</h2>
+        </div>
+        <p class="bloco__descricao">O status é a situação no sistema, calculado na mesma ordem da planilha.
+          Em laranja, os que precisam de ação. Clique num cartão para ver só aqueles pedidos.</p>
+        <div class="cartoes" id="cartoes"></div>
+      </section>
+
+      <!-- 2. A lista, com as colunas da aba BASE da planilha -->
+      <section class="bloco" aria-labelledby="titulo-lista">
+        <div class="bloco-topo">
+          <h2 id="titulo-lista">Pedidos</h2>
+        </div>
+        <p class="bloco__descricao" id="explica-lista"></p>
+        <div id="paginador"></div>
+        <div class="tabela-rolagem">
+          <table class="tabela" id="tabela">
+            <thead>
+              <tr>
+                <th scope="col" class="esquerda">Status</th>
+                <th scope="col">Pendência?</th>
+                <th scope="col">Dias</th>
+                <th scope="col" class="esquerda">Vendedor</th>
+                <th scope="col">Pedido</th>
+                <th scope="col">Empresa</th>
+                <th scope="col">Data</th>
+                <th scope="col" class="esquerda">Tipo de entrega</th>
+                <th scope="col" class="esquerda">Cliente</th>
+                <th scope="col">Valor frete</th>
+                <th scope="col">Valor pedido</th>
+                <th scope="col">Saldo devedor</th>
+                <th scope="col">N.º NF-e</th>
+                <th scope="col" class="esquerda">Cupom fiscal</th>
+                <th scope="col">Despacho</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

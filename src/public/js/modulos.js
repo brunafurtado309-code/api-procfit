@@ -83,6 +83,8 @@ const modulos = (() => {
         { titulo: 'Boletos e prazos', pagina: 'financeiro.html#boletos', aba: 'boletos' },
         { titulo: 'Recebíveis de cartão', pagina: 'financeiro.html#cartao', aba: 'cartao' },
         { titulo: 'Clientes e crédito', pagina: 'clientes.html' },
+        // Dez/2026: a planilha "Pedidos Follow-Up" no painel (status de cada pedido e o que precisa de ação)
+        { titulo: 'Follow-up de pedidos', pagina: 'followup.html' },
       ] },
       { titulo: 'Acerto de despachos', pagina: 'despachos.html' },
       { titulo: 'Tesouraria', itens: [

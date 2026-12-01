@@ -1,5 +1,5 @@
 // Regras do Follow-up de pedidos: valida os filtros, põe o texto da planilha em cada linha
-// e monta o Excel com as colunas na MESMA ordem da aba BASE da planilha.
+// e monta o Excel com as colunas na MESMA ordem da aba BASE da planilha (status primeiro).
 
 const AppError = require('../utils/AppError');
 const repo = require('../repositories/followup.repository');
@@ -102,7 +102,7 @@ async function painel(query) {
   };
 }
 
-// Excel: as colunas da aba BASE da planilha + Status + Pendência?
+// Excel: como a aba BASE da planilha: STATUS e PENDÊNCIA? primeiro, depois os dados do pedido
 async function exportar(query) {
   const filtros = montarFiltros({ pendencia: 'todos', ...query });
   const { lista } = await repo.painel(filtros, 30000);
@@ -114,6 +114,8 @@ async function exportar(query) {
     subtitulo: `Pedidos de ${filtros.inicio.split('-').reverse().join('/')} a ${filtros.fim.split('-').reverse().join('/')}`,
     totais: true,
     colunas: [
+      { titulo: 'STATUS', chave: 'status_texto', largura: 60 },
+      { titulo: 'PENDÊNCIA?', chave: 'pendencia', largura: 11 },
       { titulo: 'VENDEDOR', chave: 'vendedor', largura: 22 },
       { titulo: 'PEDIDO', chave: 'pedido', tipo: 'codigo', largura: 10 },
       { titulo: 'EMPRESA', chave: 'empresa', tipo: 'codigo', largura: 9 },
@@ -127,8 +129,6 @@ async function exportar(query) {
       { titulo: 'N.º NFE', chave: 'nota', tipo: 'codigo', largura: 10 },
       { titulo: 'CUPOM FISCAL', chave: 'cupom_fiscal', largura: 24 },
       { titulo: 'DESPACHO', chave: 'despacho', tipo: 'codigo', largura: 10 },
-      { titulo: 'STATUS', chave: 'status_texto', largura: 60 },
-      { titulo: 'PENDÊNCIA?', chave: 'pendencia', largura: 11 },
     ],
     linhas,
   });
