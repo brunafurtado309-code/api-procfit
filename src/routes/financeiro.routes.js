@@ -11,58 +11,71 @@ const followup = require('../controllers/followup.controller');
 
 const router = Router();
 
+// Partes do financeiro (dez/2026). O server.js deixa entrar quem tem o financeiro inteiro OU uma das
+// partes; aqui cada rota confere a parte dela. Quem tem "financeiro" (inteiro) passa em todas.
+const parte = (...aceitos) => (req, res, next) => {
+  const setores = req.setores || [];
+  if (setores.includes('financeiro') || aceitos.some((s) => setores.includes(s))) return next();
+  return res.status(403).json({ erro: 'Você não tem acesso a esta parte do financeiro' });
+};
+const INTEIRO = parte(); // só o financeiro inteiro
+const RECEBER = parte('financeiro_receber');
+const PAGAR = parte('financeiro_pagar');
+const DESPACHOS = parte('financeiro_despachos');
+const QUALQUER_PARTE = parte('financeiro_receber', 'financeiro_pagar', 'financeiro_despachos');
+
 // Visão geral do financeiro: posição de hoje, entradas x saídas, saúde dos números e prazos
-router.get('/visao-geral', visaoGeral.painel);
+router.get('/visao-geral', INTEIRO, visaoGeral.painel);
 
 // Follow-up de pedidos (a planilha "Pedidos Follow-Up"): status de cada pedido e o Excel
-router.get('/follow-up', followup.painel);
-router.get('/follow-up/excel', followup.excel);
-router.post('/follow-up/excel', followup.excel); // só os pedidos filtrados na tabela (lista no corpo)
+router.get('/follow-up', RECEBER, followup.painel);
+router.get('/follow-up/excel', RECEBER, followup.excel);
+router.post('/follow-up/excel', RECEBER, followup.excel); // só os pedidos filtrados na tabela (lista no corpo)
 // Parte manual de cada pedido (fica no banco do painel): grava e mostra o histórico de mudanças.
 // /lote vem antes de /:pedido (o Express testa na ordem)
-router.put('/follow-up/lote', followup.salvarLote);
-router.put('/follow-up/:pedido', followup.salvar);
-router.get('/follow-up/:pedido/historico', followup.historico);
+router.put('/follow-up/lote', RECEBER, followup.salvarLote);
+router.put('/follow-up/:pedido', RECEBER, followup.salvar);
+router.get('/follow-up/:pedido/historico', RECEBER, followup.historico);
 
-router.get('/resumo', controller.resumo);
+router.get('/resumo', RECEBER, controller.resumo);
 // Pedidos não pagos ainda sem título (somam no Total a receber)
-router.get('/pedidos-pendentes', controller.pedidosPendentes);
-router.get('/cartoes', controller.cartoes);
-router.get('/indicadores', controller.indicadores);
-router.get('/previsao', controller.previsao);
-router.get('/clientes', controller.porCliente);
-router.get('/faixas-atraso', controller.porFaixaAtraso);
-router.get('/titulos', controller.titulos);
-router.get('/baixas-mes', controller.baixasPorMes);
+router.get('/pedidos-pendentes', RECEBER, controller.pedidosPendentes);
+router.get('/cartoes', RECEBER, controller.cartoes);
+router.get('/indicadores', RECEBER, controller.indicadores);
+router.get('/previsao', RECEBER, controller.previsao);
+router.get('/clientes', RECEBER, controller.porCliente);
+router.get('/faixas-atraso', RECEBER, controller.porFaixaAtraso);
+router.get('/titulos', RECEBER, controller.titulos);
+router.get('/baixas-mes', RECEBER, controller.baixasPorMes);
 // Formas de pagamento que aparecem nos títulos da tela (caixinha "Forma" da lista)
-router.get('/formas', controller.formas);
-router.get('/recebimentos', controller.recebimentos);
-router.get('/recebimentos/excel', controller.recebimentosExcel);
+router.get('/formas', RECEBER, controller.formas);
+router.get('/recebimentos', RECEBER, controller.recebimentos);
+router.get('/recebimentos/excel', RECEBER, controller.recebimentosExcel);
 // Excel do que está filtrado na tela (mesmos filtros da lista)
-router.get('/excel', controller.excel);
-// Detalhe do pedido (produtos, nota e cupom gerados)
-router.get('/pedidos/:pedido', pedidos.detalhe);
+router.get('/excel', RECEBER, controller.excel);
+// Detalhe do pedido (produtos, nota e cupom gerados): a janela do pedido abre em todas as partes
+router.get('/pedidos/:pedido', QUALQUER_PARTE, pedidos.detalhe);
 
 // Aba Despachos: acertos de carga (a rota do Excel vem antes da rota com :acerto)
-router.get('/despachos', despachos.lista);
-router.get('/despachos/excel', despachos.excel);
-router.get('/despachos/cargas', despachos.cargas);
-router.get('/despachos/cargas/excel', despachos.cargasExcel);
-router.get('/despachos/cargas/:carga', despachos.notasDaCarga);
-router.get('/despachos/:acerto', despachos.detalhe);
+router.get('/despachos', DESPACHOS, despachos.lista);
+router.get('/despachos/excel', DESPACHOS, despachos.excel);
+router.get('/despachos/cargas', DESPACHOS, despachos.cargas);
+router.get('/despachos/cargas/excel', DESPACHOS, despachos.cargasExcel);
+router.get('/despachos/cargas/:carga', DESPACHOS, despachos.notasDaCarga);
+router.get('/despachos/:acerto', DESPACHOS, despachos.detalhe);
 
-// Contas a pagar (mesma chave do financeiro)
-router.get('/pagar', pagar.painel);
-router.get('/pagar/excel', pagar.excel);
-router.get('/pagar/pagamentos', pagar.pagamentos);
-router.get('/pagar/fornecedores', pagar.fornecedores);
-router.get('/pagar/fornecedores/excel', pagar.fornecedoresExcel);
+// Contas a pagar (e o Caixa por pessoa da Tesouraria, que usa /pagar/pagamentos)
+router.get('/pagar', PAGAR, pagar.painel);
+router.get('/pagar/excel', PAGAR, pagar.excel);
+router.get('/pagar/pagamentos', PAGAR, pagar.pagamentos);
+router.get('/pagar/fornecedores', PAGAR, pagar.fornecedores);
+router.get('/pagar/fornecedores/excel', PAGAR, pagar.fornecedoresExcel);
 
 // Clientes e crédito (contas a receber)
-router.get('/clientes-credito', clientesCredito.analise);
-router.get('/clientes-credito/excel', clientesCredito.excel);
+router.get('/clientes-credito', RECEBER, clientesCredito.analise);
+router.get('/clientes-credito/excel', RECEBER, clientesCredito.excel);
 // Precisa ficar DEPOIS de /clientes: o Express testa na ordem, e uma rota
 // com parâmetro captura tudo que vier antes dela.
-router.get('/clientes/:entidade', controller.fichaCliente);
+router.get('/clientes/:entidade', RECEBER, controller.fichaCliente);
 
 module.exports = router;

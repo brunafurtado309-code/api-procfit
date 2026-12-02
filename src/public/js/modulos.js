@@ -76,23 +76,26 @@ const modulos = (() => {
     //   Tesouraria = o dinheiro que de fato entrou/saiu e a conferência com o banco (no período)
     //   Contas a pagar = o que a empresa deve
     financeiro: [
+      // Dez/2026: cada função diz de qual parte é ("setor"): quem tem o financeiro inteiro vê tudo;
+      // quem tem só uma parte (receber, pagar ou despachos) vê só as funções dela. Visão geral e
+      // Conciliação são do financeiro inteiro (mostram ou mexem em tudo).
       // Primeira tela do módulo: quem clica em Financeiro entra por aqui
-      { titulo: 'Visão geral', pagina: 'visao-geral.html' },
+      { titulo: 'Visão geral', pagina: 'visao-geral.html', setor: 'financeiro' },
       { titulo: 'Contas a receber', itens: [
-        { titulo: 'Títulos em aberto', pagina: 'financeiro.html#titulos', aba: 'titulos' },
-        { titulo: 'Boletos e prazos', pagina: 'financeiro.html#boletos', aba: 'boletos' },
-        { titulo: 'Recebíveis de cartão', pagina: 'financeiro.html#cartao', aba: 'cartao' },
-        { titulo: 'Clientes e crédito', pagina: 'clientes.html' },
+        { titulo: 'Títulos em aberto', pagina: 'financeiro.html#titulos', aba: 'titulos', setor: 'financeiro_receber' },
+        { titulo: 'Boletos e prazos', pagina: 'financeiro.html#boletos', aba: 'boletos', setor: 'financeiro_receber' },
+        { titulo: 'Recebíveis de cartão', pagina: 'financeiro.html#cartao', aba: 'cartao', setor: 'financeiro_receber' },
+        { titulo: 'Clientes e crédito', pagina: 'clientes.html', setor: 'financeiro_receber' },
         // Dez/2026: a planilha "Pedidos Follow-Up" no painel (status de cada pedido e o que precisa de ação)
-        { titulo: 'Follow-up de pedidos', pagina: 'followup.html' },
+        { titulo: 'Follow-up de pedidos', pagina: 'followup.html', setor: 'financeiro_receber' },
       ] },
-      { titulo: 'Acerto de despachos', pagina: 'despachos.html' },
+      { titulo: 'Acerto de despachos', pagina: 'despachos.html', setor: 'financeiro_despachos' },
       { titulo: 'Tesouraria', itens: [
-        { titulo: 'Recebimentos', pagina: 'recebimentos.html' },
-        { titulo: 'Caixa por pessoa', pagina: 'pagar.html#caixa', aba: 'caixa' },
-        { titulo: 'Conciliação com o banco', pagina: 'conciliacao.html' },
+        { titulo: 'Recebimentos', pagina: 'recebimentos.html', setor: 'financeiro_receber' },
+        { titulo: 'Caixa por pessoa', pagina: 'pagar.html#caixa', aba: 'caixa', setor: 'financeiro_pagar' },
+        { titulo: 'Conciliação com o banco', pagina: 'conciliacao.html', setor: 'financeiro' },
       ] },
-      { titulo: 'Contas a pagar', pagina: 'pagar.html#pagar', aba: 'pagar' },
+      { titulo: 'Contas a pagar', pagina: 'pagar.html#pagar', aba: 'pagar', setor: 'financeiro_pagar' },
     ],
     // "setor" = a função tem permissão própria (sem ele, vale a permissão do módulo)
     faturamento: [
@@ -121,12 +124,23 @@ const modulos = (() => {
   };
   // Permissões que abrem só uma parte de um módulo: o módulo entra no menu com só aquela parte
   // (ex.: quem tem só "Faturamento: faturados por vendedor" vê a pasta Faturamento só com ela)
-  const PARTES = { faturamento_vendedores: 'faturamento' };
+  const PARTES = {
+    faturamento_vendedores: 'faturamento',
+    // Dez/2026: partes do Financeiro (liberação separada na tela de usuários)
+    financeiro_receber: 'financeiro',
+    financeiro_pagar: 'financeiro',
+    financeiro_despachos: 'financeiro',
+  };
+  // Módulos em que ter o módulo inteiro já abre todas as partes. O Faturamento não entra: a parte
+  // "faturados por vendedor" é liberada à parte, mesmo para quem tem o Faturamento.
+  const INTEIRO_ABRE_PARTES = ['financeiro'];
   let setoresRecebidos = null; // tudo o que a chave abre (telas e permissões), vindo de /acessos
 
   // Funções da pasta que esta pessoa pode ver (pasta vazia some)
   function funcoesLiberadas(setor, lista = SUBMENUS[setor] ?? []) {
-    const tem = (s) => (setoresRecebidos ?? [setor]).includes(s);
+    const liberados = setoresRecebidos ?? [setor];
+    const tem = (s) => liberados.includes(s)
+      || (PARTES[s] === setor && INTEIRO_ABRE_PARTES.includes(setor) && liberados.includes(setor));
     return lista
       .map((f) => (f.itens ? { ...f, itens: funcoesLiberadas(setor, f.itens) } : f))
       .filter((f) => (f.itens ? f.itens.length > 0 : tem(f.setor ?? setor)));
@@ -265,6 +279,13 @@ const modulos = (() => {
       if (modulo && !telas.includes(modulo)) telas.push(modulo);
     }
     return telas;
+  }
+
+  // Tem alguma destas permissões? Ex.: temPermissao('financeiro_receber', 'financeiro').
+  // Sem a lista da API (fora do ar), deixa seguir: a própria tela avisa se der erro.
+  function temPermissao(...permissoes) {
+    if (!setoresRecebidos) return true;
+    return permissoes.some((p) => setoresRecebidos.includes(p));
   }
 
   function irPara(setor) {
@@ -566,6 +587,6 @@ const modulos = (() => {
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciarCartoes);
   else iniciarCartoes();
 
-  return { setoresDaChave, irPara, paginaDe, desenharMenu, PAGINAS,
+  return { setoresDaChave, temPermissao, irPara, paginaDe, desenharMenu, PAGINAS,
     lojaAtual, escolherLoja, aoMudarLoja, seletorDeLoja, lerLojas, nomeDaLoja, marcarLoja, lojaNoFiltro };
 })();
