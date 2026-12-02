@@ -73,7 +73,10 @@ const TITULOS_DOS_PEDIDOS = `
          MIN(CASE WHEN AD.cartao = 0 AND ISNULL(S.pendente, T.VALOR) > 0.009 THEN T.VENCIMENTO END)
                                                                                          AS vence_aberto,
          SUM(CASE WHEN AD.cartao = 0 AND T.MODALIDADE = 1 AND ISNULL(S.pendente, T.VALOR) > 0.009
-                  THEN 1 ELSE 0 END)                                                     AS boletos_abertos
+                  THEN 1 ELSE 0 END)                                                     AS boletos_abertos,
+         -- Vencimento mais antigo entre os boletos ainda em aberto (Follow-up: boleto vencido)
+         MIN(CASE WHEN AD.cartao = 0 AND T.MODALIDADE = 1 AND ISNULL(S.pendente, T.VALOR) > 0.009
+                  THEN T.VENCIMENTO END)                                                 AS boleto_vence
   INTO #TPS
   FROM #TPV TP
   JOIN TITULOS_RECEBER T WITH (NOLOCK) ON T.TITULO_RECEBER = TP.TITULO_RECEBER

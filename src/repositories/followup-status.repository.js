@@ -58,7 +58,14 @@ async function conexao() {
 // Compara o status de agora com o guardado e grava só o que mudou.
 // "pedidos" = [{ pedido, status, saldo }] (status = código: PAGO, BOLETO, ROTA_CONFERENCIA...).
 // Devolve quantos pedidos mudaram de status e quantos apareceram pela primeira vez.
-async function sincronizar(pedidos, usuario) {
+async function sincronizar(listaRecebida, usuario) {
+  // Um pedido por vez: se a consulta trouxer o mesmo pedido duas vezes, fica o último. Sem isso o
+  // Postgres recusa a gravação inteira ("ON CONFLICT ... cannot affect row a second time").
+  const porPedido = new Map(listaRecebida.map((p) => [Number(p.pedido), p]));
+  if (porPedido.size < listaRecebida.length) {
+    console.warn(`[${new Date().toLocaleString('pt-BR')}] Follow-up: ${listaRecebida.length - porPedido.size} pedido(s) repetido(s) na consulta`);
+  }
+  const pedidos = [...porPedido.values()];
   if (!pedidos.length) return { mudaram: 0, novos: 0 };
   const pool = await conexao();
   const cliente = await pool.connect();
