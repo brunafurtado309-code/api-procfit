@@ -40,8 +40,10 @@
 
   // ---------- Período ----------
   const formatarData = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  // "tudo" = desde o início: data inicial vazia (a API traz todos os pedidos até a data final)
   function periodoPronto(nome) {
     const hoje = new Date();
+    if (nome === 'tudo') return { inicio: '', fim: formatarData(hoje) };
     if (nome === 'mes') return { inicio: formatarData(new Date(hoje.getFullYear(), hoje.getMonth(), 1)), fim: formatarData(hoje) };
     const dias = Number(nome);
     return { inicio: formatarData(new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate() - (dias - 1))), fim: formatarData(hoje) };
@@ -77,9 +79,7 @@
   // ---------- Carregar ----------
   async function carregar() {
     const f = filtros();
-    estado.salvar(PAGINA, {
-      inicio: f.inicio, fim: f.fim, busca: f.busca, pendencia: el('filtro-pendencia').value, entrega: f.entrega,
-    });
+    estado.salvar(PAGINA, { busca: f.busca, pendencia: el('filtro-pendencia').value, entrega: f.entrega });
     status('Carregando o follow-up… (olha pedido, nota, cupom, títulos e carga de cada pedido)');
     try {
       const r = await api('/financeiro/follow-up', f);
@@ -91,7 +91,10 @@
       desenhar();
       el('painel').hidden = false;
       const loja = await modulos.nomeDaLoja?.();
-      status(`${loja ? `${loja} · ` : 'Todas as lojas · '}pedidos de ${dataBR(corpo.filtros.inicio)} a ${dataBR(corpo.filtros.fim)}`
+      const periodo = corpo.filtros.inicio
+        ? `pedidos de ${dataBR(corpo.filtros.inicio)} a ${dataBR(corpo.filtros.fim)}`
+        : `pedidos desde o início até ${dataBR(corpo.filtros.fim)}`;
+      status(`${loja ? `${loja} · ` : 'Todas as lojas · '}${periodo}`
         + ` · atualizado às ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`);
     } catch (erro) {
       status(erro.message, true);
@@ -129,6 +132,8 @@
     el('ind-antiga').textContent = pendentes.length ? `${dataBR(pendentes[0])} · ${diasDesde(pendentes[0])} dias` : '—';
   }
 
+  // Boleto em aberto com vencimento antes de hoje (mesma regra da API: status "vencido e não pago")
+  const boletoVencido = (l) => !!l.boleto_vence && String(l.boleto_vence).slice(0, 10) < formatarData(new Date());
   const diasDesde = (iso) => Math.max(0, Math.floor((Date.now() - new Date(`${String(iso).slice(0, 10)}T00:00:00`)) / 86400000));
 
   function desenharCartoes() {
@@ -180,6 +185,11 @@
     { chave: 'valor', tipo: null },
     { chave: 'saldo', tipo: 'opcoes', opcoes: [['com', 'Com saldo'], ['sem', 'Sem saldo']],
       teste: (l, v) => (n(l.saldo) > 0.009) === (v === 'com') },
+    { chave: 'boleto_vence', tipo: 'opcoes', opcoes: [['vencido', 'Vencido'], ['avencer', 'A vencer'], ['sem', 'Sem boleto']],
+      teste: (l, v) => {
+        if (!l.boleto_vence) return v === 'sem';
+        return boletoVencido(l) === (v === 'vencido');
+      } },
     { chave: 'nota', tipo: 'opcoes', opcoes: [['com', 'Com NF-e'], ['sem', 'Sem NF-e']],
       teste: (l, v) => temValor(l.nota) === (v === 'com') },
     { chave: 'cupom', tipo: 'opcoes',
@@ -389,6 +399,7 @@
         celula(n(l.frete) ? moeda(l.frete) : '—'),
         celula(moeda(l.valor)),
         celula(n(l.saldo) > 0.009 ? moeda(l.saldo) : '—', n(l.saldo) > 0.009 ? 'negativo' : ''),
+        celula(l.boleto_vence ? dataBR(l.boleto_vence) : '—', boletoVencido(l) ? 'negativo' : ''),
         celula(l.nota ?? '—'),
         celula(l.cupom_fiscal || '—', 'esquerda'),
         celula(l.despacho ?? '—'),
@@ -399,7 +410,7 @@
     if (!linhas.length) {
       const tr = criar('tr');
       const td = celula(filtrando ? 'Nenhum pedido com os filtros da tabela.' : 'Nenhum pedido com esses filtros.', 'vazio');
-      td.colSpan = 25;
+      td.colSpan = 26;
       tr.append(td);
       linhas.push(tr);
     }
@@ -576,13 +587,12 @@
     pedidoJanela.configurar({ setor: 'financeiro' });
     porPagina = paginacao.lembrar(PAGINA, 20);
 
-    // Período padrão: últimos 60 dias (pendência costuma ficar semanas em aberto)
-    const padrao = periodoPronto('60');
+    // Período padrão: desde o início (dez/2026), para nenhuma pendência antiga ficar de fora.
+    // O período não é lembrado entre visitas: a tela sempre abre com todas as pendências.
+    const padrao = periodoPronto('tudo');
     el('inicio').value = padrao.inicio;
     el('fim').value = padrao.fim;
-    const guardado = estado.aplicarCampos(PAGINA, {
-      inicio: 'inicio', fim: 'fim', busca: 'pesquisa-termo', pendencia: 'filtro-pendencia',
-    });
+    const guardado = estado.aplicarCampos(PAGINA, { busca: 'pesquisa-termo', pendencia: 'filtro-pendencia' });
     el('limpar-pesquisa').hidden = !guardado.busca;
     marcarAtalho();
 
