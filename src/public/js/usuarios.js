@@ -11,7 +11,9 @@
   }
 
   const NOMES_TELAS = {
-    vendas: 'Vendas', financeiro: 'Financeiro', faturamento: 'Faturamento: pedidos',
+    vendas: 'Vendas', financeiro: 'Financeiro (tudo)',
+    financeiro_receber: 'Financeiro: contas a receber', financeiro_pagar: 'Financeiro: contas a pagar',
+    financeiro_despachos: 'Financeiro: acerto de despachos', faturamento: 'Faturamento: pedidos',
     faturamento_vendedores: 'Faturamento: faturados por vendedor', logistica: 'Logística', precificacao: 'Precificação',
     precificacao_edita: 'Precificação: edita preço',
     precos: 'Tabela de preços', movimentos: 'Entradas e saídas', admin: 'Administrativo',
@@ -155,7 +157,7 @@
   async function carregar() {
     try {
       const { setores, usuarios } = await chamar('/usuarios');
-      const ordem = ['vendas', 'financeiro', 'faturamento', 'faturamento_vendedores', 'logistica', 'precificacao', 'precificacao_edita', 'precos', 'movimentos', 'admin'].filter((s) => setores.includes(s));
+      const ordem = ['vendas', 'financeiro', 'financeiro_receber', 'financeiro_pagar', 'financeiro_despachos', 'faturamento', 'faturamento_vendedores', 'logistica', 'precificacao', 'precificacao_edita', 'precos', 'movimentos', 'admin'].filter((s) => setores.includes(s));
       const linhas = $('linhas');
       linhas.replaceChildren();
 

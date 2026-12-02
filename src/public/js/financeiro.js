@@ -1190,8 +1190,9 @@ async function mostrarPainel() {
     setores = ['financeiro']; // API fora do ar: segue e deixa a própria carga avisar
   }
 
-  // Chave de outro setor: vai direto para o módulo dela, sem erro na cara do usuário
-  if (!setores.includes('financeiro')) {
+  // Chave de outro setor: vai direto para o módulo dela, sem erro na cara do usuário.
+  // Dez/2026: quem tem só outra parte do financeiro (pagar ou despachos) vai para a parte dela.
+  if (!modulos.temPermissao('financeiro_receber', 'financeiro')) {
     modulos.irPara(setores[0]);
     return;
   }

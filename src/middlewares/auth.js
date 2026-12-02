@@ -6,7 +6,9 @@ const crypto = require('crypto');
 
 // precificacao_edita não é uma tela: é a permissão "Edita preço" (margem desejada na Precificação)
 // faturamento_vendedores: a sub-tela "Faturados por vendedor" do Faturamento, liberada à parte
-const SETORES = ['vendas', 'financeiro', 'admin', 'faturamento', 'faturamento_vendedores', 'logistica', 'precificacao', 'precificacao_edita', 'precos', 'movimentos'];
+// financeiro_receber / financeiro_pagar / financeiro_despachos (dez/2026): partes do Financeiro
+//   liberadas à parte. "financeiro" continua sendo o Financeiro inteiro (inclui as três).
+const SETORES = ['vendas', 'financeiro', 'financeiro_receber', 'financeiro_pagar', 'financeiro_despachos', 'admin', 'faturamento', 'faturamento_vendedores', 'logistica', 'precificacao', 'precificacao_edita', 'precos', 'movimentos'];
 const PREFIXO_SESSAO = 'sess_';
 const COOKIE_SESSAO = 'painel_sessao';
 
@@ -70,15 +72,17 @@ async function identificarComSessao(req) {
 }
 
 // exigirChave('financeiro') protege uma rota de setor; exigirChave() aceita qualquer acesso valido.
+// Lista (ex.: ['financeiro', 'financeiro_pagar']) = basta ter uma delas.
 function exigirChave(setor = null) {
+  const aceitos = setor === null ? null : [].concat(setor);
   return async function (req, res, next) {
     try {
       const identificada = await identificarComSessao(req);
       if (!identificada) {
         return res.status(401).json({ erro: 'N\u00e3o autorizado' });
       }
-      if (setor && !identificada.setores.includes(setor)) {
-        return res.status(403).json({ erro: `Voc\u00ea n\u00e3o tem acesso ao setor "${setor}"` });
+      if (aceitos && !aceitos.some((s) => identificada.setores.includes(s))) {
+        return res.status(403).json({ erro: `Voc\u00ea n\u00e3o tem acesso ao setor "${aceitos[0]}"` });
       }
       req.setores = identificada.setores;
       req.usuarioNome = identificada.nome || null;

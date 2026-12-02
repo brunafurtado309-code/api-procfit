@@ -91,7 +91,9 @@ app.get('/lojas', exigirChave(), async (req, res, next) => {
 
 // Rotas protegidas por chave, cada uma no seu setor
 app.use('/vendas', exigirChave('vendas'), vendasRoutes);
-app.use('/financeiro', exigirChave('financeiro'), financeiroRoutes);
+// Financeiro: entra quem tem o financeiro inteiro ou uma das partes; cada rota confere a sua parte
+// (financeiro.routes.js)
+app.use('/financeiro', exigirChave(['financeiro', 'financeiro_receber', 'financeiro_pagar', 'financeiro_despachos']), financeiroRoutes);
 app.use('/admin', exigirChave('admin'), adminRoutes);
 // Sub-tela "Faturados por vendedor": permissão própria, por isso vem antes do /faturamento
 app.use('/faturamento/notas-vendedor', exigirChave('faturamento_vendedores'), faturamentoVendedoresRoutes
