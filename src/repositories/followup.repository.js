@@ -53,7 +53,7 @@
 
 const { sql, getPool } = require('../config/db');
 const { montarBase, PEDIDOS_DO_PERIODO } = require('./faturamento.repository');
-const { TITULOS_DOS_PEDIDOS } = require('./titulos-pedidos');
+const { TITULOS_SEM_BAIXAS } = require('./titulos-pedidos');
 
 // Clientes que a planilha trata como "Filiais ou Ney" (tirados das planilhas de ago-nov/2026)
 const CLIENTES_FILIAIS_NEY = [5790, 7247, 7248, 7250, 7314];
@@ -87,7 +87,6 @@ const STATUS = {
 };
 
 const PENDENCIAS = Object.keys(STATUS).filter((codigo) => STATUS[codigo].pendencia);
-const lista = (codigos) => codigos.map((c) => `'${c}'`).join(', '); // códigos fixos do código, não do usuário
 
 // Monta #FU: a linha da planilha de cada pedido. Roda logo depois da montarBase (usa #P, #NF, #CUPS e #BASE).
 const MONTAR_FOLLOWUP = `
@@ -95,8 +94,9 @@ const MONTAR_FOLLOWUP = `
   IF OBJECT_ID('tempdb..#CP') IS NOT NULL DROP TABLE #CP;
 
   -- 1. Títulos e saldo de cada pedido pela regra ÚNICA do painel (titulos-pedidos.js): monta a #TPS
-  --    (uma linha por pedido: titulos, pendente, boletos_abertos... só títulos do cliente, sem cartão)
-  ${TITULOS_DOS_PEDIDOS}
+  --    (uma linha por pedido: titulos, pendente, boletos_abertos... só títulos do cliente, sem cartão).
+  --    Dez/2026: sem a #TPB (quem baixou e onde), que o Follow-up não mostra e era a parte mais pesada.
+  ${TITULOS_SEM_BAIXAS}
 
   -- 2. A linha de cada pedido (F) e o status dela, na ordem das regras do comentário do topo
   SELECT F.*,
@@ -177,65 +177,131 @@ const MONTAR_FOLLOWUP = `
   CREATE CLUSTERED INDEX IX_CP ON #CP (cliente_cod);
 `;
 
-// Filtros da lista (resumo sempre mostra o período inteiro, para a pessoa ver o todo)
-function filtroLista(filtros) {
-  const partes = [];
-  if (filtros.pendencia === 'sim') partes.push(`status IN (${lista(PENDENCIAS)})`);
-  if (filtros.pendencia === 'nao') partes.push(`status NOT IN (${lista(PENDENCIAS)})`);
-  if (filtros.status) partes.push('status = @status');
-  if (filtros.entrega) partes.push('cod_entrega = @entrega');
-  return partes.length ? `AND ${partes.join(' AND ')}` : '';
+// ---------- Rapidez (dez/2026) ----------
+// Com a tela abrindo "desde o início", a consulta olha TODOS os pedidos da história, e antes ela
+// rodava de novo no banco a cada pesquisa, clique num cartão de status ou troca de Entrega/Mostrar.
+// Agora o banco calcula os pedidos do período UMA vez e o resultado fica guardado na memória da API.
+// Pesquisa, loja, vendedor, status, entrega e "Mostrar" são filtrados em cima do que está guardado
+// (milissegundos). O mesmo resultado serve para todas as pessoas e todas as lojas.
+//
+//   até FRESCO (2 min)       usa o guardado
+//   até VELHO (30 min)       mostra o guardado na hora e recalcula no banco por trás (a próxima
+//                            abertura já vem com o novo)
+//   mais velho que isso      espera o banco (como antes)
+//   botão "Atualizar"        espera o banco, sempre (dado de agora)
+// Dá para mudar sem mexer no código: FOLLOWUP_FRESCO_MS e FOLLOWUP_VELHO_MS no .env / no Render.
+const FRESCO_MS = Number(process.env.FOLLOWUP_FRESCO_MS) || 2 * 60 * 1000;
+const VELHO_MS = Number(process.env.FOLLOWUP_VELHO_MS) || 30 * 60 * 1000;
+const MAXIMO_GUARDADOS = 6; // períodos diferentes guardados ao mesmo tempo (o mais antigo sai)
+
+const guardados = new Map(); // "inicio|fim" -> { em, linhas } ou { calculando: Promise }
+
+async function consultarBanco(filtros) {
+  const pool = await getPool();
+  const { recordset } = await pool
+    .request()
+    .input('inicio', sql.VarChar(10), filtros.inicio ?? null)
+    .input('fim', sql.VarChar(10), filtros.fim)
+    // Loja e vendedor ficam de fora do banco: são filtrados no guardado (um cálculo serve a todas)
+    .input('vendedor', sql.Int, null)
+    .input('empresa', sql.Int, null)
+    .query(`
+      ${montarBase(PEDIDOS_DO_PERIODO)}
+      ${MONTAR_FOLLOWUP}
+
+      SELECT
+        pedido, empresa, dia, cod_cliente, cliente, cod_vendedor, vendedor, cod_entrega, frete,
+        valor, saldo, nota, cupom, cupom_cancelado, despacho, titulos, boletos_abertos,
+        CONVERT(varchar(10), boleto_vence, 23) AS boleto_vence, devolvido,
+        etapa, status, CP.cliente_prazo
+      FROM #FU
+      LEFT JOIN #CP CP ON CP.cliente_cod = #FU.cod_cliente
+      ORDER BY dia_hora DESC, pedido DESC;
+    `);
+  return recordset;
 }
 
-const ONDE_BUSCA = `
-  WHERE (@busca IS NULL
-     OR CAST(pedido AS varchar(20)) = @busca
-     OR CAST(nota AS varchar(20)) = @busca
-     OR CAST(cupom AS varchar(20)) = @busca
-     OR CAST(cod_cliente AS varchar(20)) = @busca
-     OR cliente LIKE '%' + @busca + '%')`;
+// Devolve { linhas, em, novo } do período. "aoCalcular(linhas)" roda quando o banco recalcula
+// (é onde o histórico de status é gravado).
+function pedidosDoPeriodo(filtros, { atualizar = false, aoCalcular } = {}) {
+  const chave = `${filtros.inicio ?? ''}|${filtros.fim}`;
+  const atual = guardados.get(chave);
+  const idade = atual?.em ? Date.now() - atual.em : Infinity;
 
-function criarRequest(pool, filtros) {
-  return pool
-    .request()
-    .input('inicio', sql.VarChar(10), filtros.inicio)
-    .input('fim', sql.VarChar(10), filtros.fim)
-    .input('vendedor', sql.Int, filtros.vendedor ?? null)
-    .input('empresa', sql.Int, filtros.empresa ?? null)
-    .input('busca', sql.VarChar(60), filtros.busca ?? null)
-    .input('status', sql.VarChar(20), filtros.status ?? null)
-    .input('entrega', sql.Int, filtros.entrega ?? null);
+  const recalcular = () => {
+    if (atual?.calculando) return atual.calculando; // já tem alguém esperando o banco: espera junto
+    const calculando = consultarBanco(filtros)
+      .then((linhas) => {
+        const pronto = { em: Date.now(), linhas };
+        guardados.set(chave, pronto);
+        while (guardados.size > MAXIMO_GUARDADOS) guardados.delete(guardados.keys().next().value);
+        if (aoCalcular) Promise.resolve().then(() => aoCalcular(linhas)).catch(() => {});
+        return { ...pronto, novo: true };
+      })
+      .catch((err) => {
+        // Falhou: volta o que estava guardado (se tinha), para a próxima tentar de novo
+        if (atual?.linhas) guardados.set(chave, { em: atual.em, linhas: atual.linhas });
+        else guardados.delete(chave);
+        throw err;
+      });
+    guardados.set(chave, { em: atual?.em, linhas: atual?.linhas, calculando });
+    return calculando;
+  };
+
+  if (atualizar || !atual?.linhas) return recalcular();
+  if (idade <= FRESCO_MS) return Promise.resolve({ em: atual.em, linhas: atual.linhas, novo: false });
+  if (idade <= VELHO_MS) {
+    recalcular().catch((err) => console.error(`[${new Date().toLocaleString('pt-BR')}] Follow-up: recálculo por trás falhou:`, err.message));
+    return Promise.resolve({ em: atual.em, linhas: atual.linhas, novo: false });
+  }
+  return recalcular();
+}
+
+// Pesquisa igual à de antes (pedido, nota, cupom ou código do cliente exatos; nome do cliente em
+// qualquer parte), agora sem diferença de maiúscula e de acento ("joao" acha "JOÃO").
+const semAcento = (texto) => String(texto ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const exato = (valor, busca) => valor !== null && valor !== undefined && String(valor).trim() === busca;
+
+function filtroDaBusca(busca) {
+  if (!busca) return () => true;
+  const nome = semAcento(busca);
+  return (l) => exato(l.pedido, busca) || exato(l.nota, busca) || exato(l.cupom, busca)
+    || exato(l.cod_cliente, busca) || semAcento(l.cliente).includes(nome);
 }
 
 // Resumo por status (quantidade, valor e saldo), a lista de pedidos e o status de TODOS os pedidos
-// do período ("todos": pedido, status e saldo, sem busca nem filtro da lista). Esse último é o que o
-// histórico de status compara com o Neon: assim um pedido que deixou de ser pendência (e por isso
-// some da lista padrão) também tem a mudança registrada.
+// do período. O resumo sempre mostra o período inteiro (com loja, vendedor e pesquisa), para a
+// pessoa ver o todo; a lista ainda respeita Mostrar, status e entrega.
 // "limite" protege a tela; o Excel pede um limite maior.
-async function painel(filtros, limite = 5000) {
-  const pool = await getPool();
-  const { recordsets } = await criarRequest(pool, filtros).query(`
-    ${montarBase(PEDIDOS_DO_PERIODO)}
-    ${MONTAR_FOLLOWUP}
+async function painel(filtros, { limite = 5000, atualizar = false, aoCalcular } = {}) {
+  const { linhas, em, novo } = await pedidosDoPeriodo(filtros, { atualizar, aoCalcular });
 
-    SELECT status, COUNT(*) AS pedidos, SUM(valor) AS valor, SUM(saldo) AS saldo
-    FROM #FU
-    ${ONDE_BUSCA}
-    GROUP BY status;
+  const buscaOk = filtroDaBusca(filtros.busca);
+  const base = linhas.filter((l) => (!filtros.empresa || Number(l.empresa) === filtros.empresa)
+    && (!filtros.vendedor || Number(l.cod_vendedor) === filtros.vendedor)
+    && buscaOk(l));
 
-    SELECT TOP (${Number(limite)})
-      pedido, empresa, dia, cod_cliente, cliente, cod_vendedor, vendedor, cod_entrega, frete,
-      valor, saldo, nota, cupom, cupom_cancelado, despacho, titulos, boletos_abertos,
-      CONVERT(varchar(10), boleto_vence, 23) AS boleto_vence, devolvido,
-      etapa, status, CP.cliente_prazo
-    FROM #FU
-    LEFT JOIN #CP CP ON CP.cliente_cod = #FU.cod_cliente
-    ${ONDE_BUSCA} ${filtroLista(filtros)}
-    ORDER BY dia_hora DESC, pedido DESC;
+  const grupos = new Map();
+  for (const l of base) {
+    const g = grupos.get(l.status) ?? { status: l.status, pedidos: 0, valor: 0, saldo: 0 };
+    g.pedidos += 1;
+    g.valor += Number(l.valor ?? 0);
+    g.saldo += Number(l.saldo ?? 0);
+    grupos.set(l.status, g);
+  }
 
-    SELECT pedido, status, saldo FROM #FU;
-  `);
-  return { porStatus: recordsets[0], lista: recordsets[1], todos: recordsets[2] };
+  const ehPendencia = (l) => PENDENCIAS.includes(l.status);
+  const lista = [];
+  for (const l of base) {
+    if (filtros.pendencia === 'sim' && !ehPendencia(l)) continue;
+    if (filtros.pendencia === 'nao' && ehPendencia(l)) continue;
+    if (filtros.status && l.status !== filtros.status) continue;
+    if (filtros.entrega && Number(l.cod_entrega) !== filtros.entrega) continue;
+    lista.push(l);
+    if (lista.length >= limite) break;
+  }
+
+  return { porStatus: [...grupos.values()], lista, todos: linhas, atualizadoEm: new Date(em), novo };
 }
 
 module.exports = {

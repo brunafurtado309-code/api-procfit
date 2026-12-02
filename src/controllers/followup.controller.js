@@ -6,7 +6,7 @@ const TIPO_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.s
 
 async function painel(req, res, next) {
   try {
-    res.json(await service.painel(req.query));
+    res.json(await service.painel(req.query, req.usuarioNome));
   } catch (err) {
     next(err);
   }

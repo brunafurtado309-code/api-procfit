@@ -138,23 +138,24 @@ async function comAnotacoes(lista) {
   }
 }
 
-// Histórico de status: ao abrir a tela, grava no Neon os pedidos do período que mudaram de status
-// (followup-status.repository.js). Se o banco do painel estiver fora, a tela abre igual; só essa
-// abertura não fica registrada (a próxima registra a mudança).
-async function registrarStatus(todos, usuario) {
-  try {
-    return await historicoStatus.sincronizar(todos, usuario);
-  } catch (err) {
+// Histórico de status: toda vez que o banco recalcula o Follow-up (ao abrir a tela ou no "Atualizar"),
+// grava no Neon os pedidos que mudaram de status (followup-status.repository.js). Dez/2026: roda POR
+// TRÁS, depois da tela já ter recebido a lista (antes a tela esperava o Neon gravar). Se o banco do
+// painel estiver fora, só essa vez não fica registrada (a próxima registra a mudança).
+function registrarStatus(todos, usuario) {
+  historicoStatus.sincronizar(todos, usuario).catch((err) => {
     console.error(`[${new Date().toLocaleString('pt-BR')}] Follow-up sem histórico de status:`, err.message);
-    return null;
-  }
+  });
 }
 
 async function painel(query, usuario) {
   const filtros = montarFiltros(query);
-  const { porStatus, lista, todos } = await repo.painel(filtros);
+  const atualizar = query.atualizar === '1'; // botão "Atualizar": dado de agora, direto do banco
+  const { porStatus, lista, atualizadoEm } = await repo.painel(filtros, {
+    atualizar,
+    aoCalcular: (todos) => registrarStatus(todos, usuario),
+  });
   const { linhas, editavel } = await comAnotacoes(lista);
-  await registrarStatus(todos, usuario);
 
   // Resumo na ordem das regras, com os status que não apareceram zerados
   const resumo = Object.entries(repo.STATUS).map(([codigo, { texto, pendencia }]) => {
@@ -167,6 +168,7 @@ async function painel(query, usuario) {
   const pendentes = resumo.filter((s) => s.pendencia);
   return {
     filtros,
+    atualizado_em: atualizadoEm, // hora em que o banco calculou estes dados
     totais: {
       pedidos: resumo.reduce((t, s) => t + s.pedidos, 0),
       pendentes: pendentes.reduce((t, s) => t + s.pedidos, 0),
@@ -184,7 +186,7 @@ async function painel(query, usuario) {
 // "pedidos" (opcional) = os pedidos que sobraram nos filtros da tabela: o Excel traz só eles.
 async function exportar(query, pedidos = null) {
   const filtros = montarFiltros({ pendencia: 'todos', ...query });
-  const { lista } = await repo.painel(filtros, 30000);
+  const { lista } = await repo.painel(filtros, { limite: 30000 });
   const escolhidos = Array.isArray(pedidos) ? new Set(pedidos.map(Number)) : null;
   const { linhas } = await comAnotacoes(escolhidos ? lista.filter((l) => escolhidos.has(Number(l.pedido))) : lista);
 
