@@ -16,10 +16,10 @@
 //
 // Regras do status (tiradas das planilhas: batem em 98,3% de out-nov e 99,9% de ago-set).
 // A PRIMEIRA que for verdadeira vale:
-//    1. CANCELADO          pedido cancelado
-//    2. CUPOM_CANCELADO    só tem cupom cancelado (STATUS 'C') e nenhum cupom válido
-//    3. NOTA_CANCELADA     só tem nota cancelada na SEFAZ e nenhuma nota válida
-//    4. ORCAMENTO          orçamento ou pendente de aprovação
+//    1. ORCAMENTO          orçamento ou pendente de aprovação (mesmo se cancelado depois)
+//    2. CANCELADO          pedido cancelado
+//    3. CUPOM_CANCELADO    só tem cupom cancelado (STATUS 'C') e nenhum cupom válido
+//    4. NOTA_CANCELADA     só tem nota cancelada na SEFAZ e nenhuma nota válida
 //    5. BONIFICACAO        nota com CFOP x.910
 //    6. FREEZER            nota com CFOP x.908 (comodato de freezer)
 //    7. FILIAIS_NEY        cliente é filial ou Ney (lista CLIENTES_FILIAIS_NEY)
@@ -30,11 +30,15 @@
 //   12. ROTA_FORA_CONTROLE com saldo, é rota e não está em nenhuma carga        (pendência)
 //   13. SEM_COMPROVANTE    com saldo e não é rota                               (pendência)
 //
-// Saldo devedor (como o "saldo devedor" do Follow-up do PROCFIT):
-//   - pedido com título: soma do saldo dos títulos (ligados pelo pedido ou pela nota do pedido);
-//   - sem título e com cupom válido: zero (pago no caixa);
-//   - sem título, processado e não cancelado: o valor cheio do pedido (ainda não cobrado);
-//   - cancelado ou orçamento sem título: zero.
+// Saldo devedor (como a coluna SALDO DEVEDOR da planilha): a soma do saldo dos títulos do pedido
+// (ligados pelo pedido ou pela nota do pedido). Pedido SEM título tem saldo zero.
+//   Dez/2026: antes, pedido sem título entrava com o valor cheio. Na planilha de nov/2026 isso tirava
+//   85 dos 86 "Finalizado, mas não foi emitida nota fiscal" (eles ganhavam saldo e iam para
+//   "sem comprovante" e para os status de rota) e inflava as pendências (431 x 257).
+//
+// Orçamento cancelado: a planilha chama de "Apenas orçamento", não de "Pedido Cancelado"
+// (nov/2026: 82 orçamentos a menos e 85 cancelados a mais no painel). Por isso o status do pedido
+// no PROCFIT (Orçamento / Pendente Aprovação) vale antes do cancelamento.
 
 const { sql, getPool } = require('../config/db');
 const { montarBase, PEDIDOS_DO_PERIODO, TAB_NOTA_FISCAL } = require('./faturamento.repository');
@@ -42,6 +46,7 @@ const { montarBase, PEDIDOS_DO_PERIODO, TAB_NOTA_FISCAL } = require('./faturamen
 // Clientes que a planilha trata como "Filiais ou Ney" (tirados das planilhas de ago-nov/2026)
 const CLIENTES_FILIAIS_NEY = [5790, 7247, 7248, 7250, 7314];
 
+const DIAS_CLIENTE_BOLETO = 180;
 const ENTREGA_ROTA = 9;
 const ENTREGA_CLIENTE_EM_LOJA = 10;
 
@@ -76,6 +81,7 @@ const MONTAR_FOLLOWUP = `
   IF OBJECT_ID('tempdb..#TT') IS NOT NULL DROP TABLE #TT;
   IF OBJECT_ID('tempdb..#TS') IS NOT NULL DROP TABLE #TS;
   IF OBJECT_ID('tempdb..#FU') IS NOT NULL DROP TABLE #FU;
+  IF OBJECT_ID('tempdb..#CP') IS NOT NULL DROP TABLE #CP;
 
   -- 1. Títulos dos pedidos: pelo nº do pedido ou pela nota (válida) do pedido
   SELECT X.pedido, X.TITULO_RECEBER
@@ -111,6 +117,7 @@ const MONTAR_FOLLOWUP = `
   -- 3. A linha de cada pedido (F) e o status dela, na ordem das regras do comentário do topo
   SELECT F.*,
     CASE
+      WHEN F.status_pedido IN ('Orçamento', 'Pendente Aprovação')           THEN 'ORCAMENTO'
       WHEN F.etapa = 'CANCELADO'                                            THEN 'CANCELADO'
       WHEN F.cupom IS NULL AND F.cupom_cancelado IS NOT NULL                THEN 'CUPOM_CANCELADO'
       WHEN F.nota IS NULL AND F.nota_cancelada IS NOT NULL                  THEN 'NOTA_CANCELADA'
@@ -129,7 +136,7 @@ const MONTAR_FOLLOWUP = `
   FROM (
     SELECT
         B.pedido, B.empresa, B.dia, B.dia_hora, B.cod_cliente, B.cliente, B.cod_vendedor, B.vendedor,
-        B.etapa, B.valor, B.nota, B.nota_cancelada, B.cupom, B.devolvido,
+        B.etapa, B.status AS status_pedido, B.valor, B.nota, B.nota_cancelada, B.cupom, B.devolvido,
         PP.TIPO_FRETE                                     AS cod_entrega,
         ISNULL(PP.FRETE_PEDIDO_PREVENDA, 0)               AS frete,
         CC.ECF_CUPOM                                      AS cupom_cancelado,
@@ -138,12 +145,7 @@ const MONTAR_FOLLOWUP = `
         ISNULL(CF.freezer, 0)                             AS freezer,
         ISNULL(TS.titulos, 0)                             AS titulos,
         ISNULL(TS.boletos_abertos, 0)                     AS boletos_abertos,
-        CASE
-          WHEN ISNULL(TS.titulos, 0) > 0                                     THEN ISNULL(TS.saldo, 0)
-          WHEN B.etapa IN ('CANCELADO', 'ORCAMENTO', 'APROVACAO')            THEN 0
-          WHEN B.cupom IS NOT NULL                                           THEN 0
-          ELSE B.valor
-        END                                               AS saldo
+        ISNULL(TS.saldo, 0)                               AS saldo
     FROM #BASE B
     JOIN PEDIDOS_PREVENDAS PP WITH (NOLOCK) ON PP.PEDIDO_PREVENDA = B.pedido
     LEFT JOIN #TS TS ON TS.pedido = B.pedido
@@ -175,6 +177,17 @@ const MONTAR_FOLLOWUP = `
       WHERE B.nota_id IS NOT NULL AND NP.NF_FATURAMENTO = B.nota_id
     ) CF
   ) F;
+
+  -- 4. Cliente prazo: uma vez por cliente (não por pedido)
+  SELECT X.cod_cliente AS cliente_cod,
+         CASE WHEN EXISTS (
+                SELECT 1 FROM TITULOS_RECEBER T WITH (NOLOCK)
+                WHERE T.ENTIDADE = X.cod_cliente AND T.MODALIDADE = 1
+                  AND T.EMISSAO >= DATEADD(day, -${DIAS_CLIENTE_BOLETO}, CAST(GETDATE() AS date)))
+              THEN 'Boleto' ELSE 'Sem prazo' END AS cliente_prazo
+  INTO #CP
+  FROM (SELECT DISTINCT cod_cliente FROM #FU WHERE cod_cliente IS NOT NULL) X;
+  CREATE CLUSTERED INDEX IX_CP ON #CP (cliente_cod);
 `;
 
 // Filtros da lista (resumo sempre mostra o período inteiro, para a pessoa ver o todo)
@@ -223,8 +236,9 @@ async function painel(filtros, limite = 5000) {
     SELECT TOP (${Number(limite)})
       pedido, empresa, dia, cod_cliente, cliente, cod_vendedor, vendedor, cod_entrega, frete,
       valor, saldo, nota, cupom, cupom_cancelado, despacho, titulos, boletos_abertos, devolvido,
-      etapa, status
+      etapa, status, CP.cliente_prazo
     FROM #FU
+    LEFT JOIN #CP CP ON CP.cliente_cod = #FU.cod_cliente
     ${ONDE_BUSCA} ${filtroLista(filtros)}
     ORDER BY dia_hora DESC, pedido DESC;
   `);

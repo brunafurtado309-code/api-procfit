@@ -3686,3 +3686,50 @@ dialog.escolha-excel h2 { margin: 0 0 0.25rem; font-size: var(--texto-titulo); }
 .tela-estoque-empresas .tabela td.negativo { color: var(--alerta); font-weight: 600; }
 .tela-estoque-empresas .tabela td .qtd { display: block; }
 .tela-estoque-empresas .tabela td strong { font-weight: 600; }
+
+/* ===== Financeiro > Follow-up de pedidos (followup.html, dez/2026) ===== */
+/* Linha de filtros embaixo do cabeçalho da tabela, como o filtro do Excel */
+.tela-followup .linha-filtros th { padding-top: 0.25rem; padding-bottom: 0.4rem; vertical-align: top; }
+.tela-followup .linha-filtros input,
+.tela-followup .linha-filtros select {
+  width: 100%; min-width: 5.5rem; height: 1.9rem; padding: 0 0.4rem;
+  font-size: var(--texto-mini); font-weight: 400;
+}
+.tela-followup .linha-filtros th:first-child select { min-width: 12rem; max-width: 18rem; }
+.tela-followup .bloco-topo #limpar-colunas { margin-left: auto; }
+/* Colunas editáveis (parte manual): campo compacto dentro da célula, salvo na hora */
+.tela-followup .tabela th.coluna-manual { color: var(--verde-vivo); }
+.tela-followup .tabela td.coluna-manual { padding-top: 0.2rem; padding-bottom: 0.2rem; }
+.tela-followup .campo-linha {
+  width: 11rem; height: 1.85rem; padding: 0 0.4rem;
+  font-size: var(--texto-mini); background: transparent;
+}
+.tela-followup .campo-linha--largo { width: 24rem; }
+.tela-followup .campo-linha:disabled { opacity: 0.55; cursor: not-allowed; }
+.tela-followup td.salvando .campo-linha { opacity: 0.6; }
+.tela-followup td.salvo .campo-linha { border-color: var(--verde-vivo); box-shadow: 0 0 0 1px var(--verde-vivo); }
+.tela-followup td.erro-salvar .campo-linha { border-color: var(--alerta); box-shadow: 0 0 0 1px var(--alerta); }
+.tela-followup .aviso-edicao { color: var(--alerta); font-size: var(--texto-pequeno); margin: 0 0 0.5rem; }
+/* Coluna de marcar (edição em lote) e a barra que aparece com pedidos marcados */
+.tela-followup .tabela .coluna-marcar { width: 2rem; text-align: center; }
+.tela-followup .coluna-marcar input { width: 1rem; height: 1rem; accent-color: var(--verde-vivo); cursor: pointer; }
+.tela-followup .barra-lote {
+  display: flex; flex-wrap: wrap; align-items: end; gap: 0.5rem 0.75rem; margin: 0 0 0.6rem;
+  padding: 0.6rem 0.75rem; border: 1px solid var(--verde-vivo); border-radius: var(--raio);
+  font-size: var(--texto-mini);
+}
+.tela-followup .barra-lote[hidden] { display: none; }
+.tela-followup .barra-lote strong { align-self: center; margin-right: 0.25rem; font-size: var(--texto-pequeno); }
+.tela-followup .barra-lote label { display: grid; gap: 0.15rem; color: var(--tinta-suave); }
+.tela-followup .barra-lote select,
+.tela-followup .barra-lote input { height: 1.9rem; width: 11rem; padding: 0 0.4rem; font-size: var(--texto-mini); }
+.tela-followup .barra-lote button { height: 1.9rem; padding: 0 0.8rem; font-size: var(--texto-mini); }
+/* Janela do histórico de um pedido */
+dialog.historico-followup {
+  width: min(56rem, 94vw); padding: 1rem 1.25rem; border: 1px solid var(--linha);
+  border-radius: var(--raio-cartao); background: var(--superficie); color: var(--tinta);
+}
+dialog.historico-followup::backdrop { background: rgba(0, 0, 0, 0.55); }
+.historico-followup__topo { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.historico-followup__topo h2 { margin: 0; font-size: var(--texto-titulo); }
+.historico-followup .tabela td { white-space: normal; }

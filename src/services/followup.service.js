@@ -3,6 +3,7 @@
 
 const AppError = require('../utils/AppError');
 const repo = require('../repositories/followup.repository');
+const manual = require('../repositories/followup-acompanhamento.repository');
 const excel = require('../utils/excel');
 
 const DATA_ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -11,6 +12,45 @@ const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0
 
 // PEDIDOS_PREVENDAS.TIPO_FRETE (validado em dez/2026 com pedidos da planilha)
 const ENTREGAS = { 7: 'UBER', 8: 'RETIRADA EM LOJA', 9: 'ROTA', 10: 'CLIENTE EM LOJA', 11: 'MOTOBOY' };
+
+// ---------- Parte manual (as colunas que a pessoa preenche na planilha) ----------
+// Listas tiradas das planilhas de ago-nov/2026. "Baixar na Permuta", "RKL Pago (Sem NF)" e
+// "Pago, mas tem erro de baixa do Procfit" eram status manuais da planilha: aqui viraram AÇÃO.
+const ACOMPANHAMENTOS = [
+  'Aguardando auditoria', 'Aguardando terceiros', 'Pendente encaminhar demanda',
+  'Retorno recebido - Não resolvido', 'Resolvido',
+];
+const ACOES = [
+  'BAIXAR', 'COBRAR', 'CANCELAR/DEVOLVER', 'CANCELAR E EMITIR BONIFICAÇÃO', 'CONFIRMAR DEVOLUÇÃO',
+  'CONFERIR SE É DEVOLUÇÃO', 'INSERIR DEVOLUÇÃO', 'CONSERTAR / BAIXAR', 'VERIFICAR ESPÉCIE RECEBIDO',
+  'PAGOU MENOS', 'CRÉDITO P/ DESCOBRIR REF.', 'LOCALIZAR PEDIDO/NF', 'CONFERIR ASSINATURA NF',
+  'VERIFICAR PROCFIT RESOLUÇÃO', 'BOLETO EMITIDO', 'CARTÓRIO', 'BAIXAR NA PERMUTA (VALE-FUNCIONÁRIO)',
+  'RKL PAGO (SEM NF)', 'ERRO DE BAIXA DO PROCFIT',
+];
+const SETORES = [
+  'COMERCIAL', 'LOGÍSTICA', 'EXPEDIÇÃO', 'FINANCEIRO', 'TESOURARIA', 'CAIXA', 'LOJA', 'FISCAL',
+  'CLIENTE', 'PROCFIT (SISTEMA)', 'TI',
+];
+const OPCOES = { acompanhamentos: ACOMPANHAMENTOS, acoes: ACOES, setores: SETORES };
+
+// Campo -> regra: lista fechada ou texto com tamanho máximo
+const REGRAS_CAMPOS = {
+  acompanhamento: { lista: ACOMPANHAMENTOS },
+  acao: { lista: ACOES },
+  setor_origem: { lista: SETORES },
+  setor_resolucao: { lista: SETORES },
+  observacao: { maximo: 1000 },
+  responsavel_origem: { maximo: 80 },
+  responsavel_resolucao: { maximo: 80 },
+};
+
+// Acompanhamento que a tela mostra: pedido sem pendência no sistema está resolvido (não fica
+// "Aguardando auditoria" esquecido, como acontecia na planilha); pendência sem nada anotado
+// começa como "Aguardando auditoria".
+function acompanhamentoDaLinha(pendencia, salvo) {
+  if (!pendencia) return 'Resolvido';
+  return salvo || 'Aguardando auditoria';
+}
 
 function data(valor, nome) {
   if (valor === undefined || valor === null || valor === '') return null;
@@ -65,10 +105,15 @@ function textoCupom(linha) {
   return '';
 }
 
-function completar(linha) {
+function completar(linha, anotado = {}) {
   const status = repo.STATUS[linha.status];
   return {
     ...linha,
+    ...Object.fromEntries(manual.CAMPOS.map((c) => [c, anotado[c] ?? null])),
+    acompanhamento_salvo: anotado.acompanhamento ?? null,
+    acompanhamento: acompanhamentoDaLinha(!!status?.pendencia, anotado.acompanhamento),
+    alterado_por: anotado.alterado_por ?? null,
+    alterado_em: anotado.alterado_em ?? null,
     entrega: ENTREGAS[linha.cod_entrega] ?? (linha.cod_entrega == null ? '' : `TIPO ${linha.cod_entrega}`),
     cupom_fiscal: textoCupom(linha),
     status_texto: status?.texto ?? linha.status,
@@ -76,9 +121,22 @@ function completar(linha) {
   };
 }
 
+// Junta a parte manual (Neon) à lista. Se o banco do painel estiver fora, a lista vem igual,
+// só sem as anotações, e a tela avisa que não dá para editar agora.
+async function comAnotacoes(lista) {
+  try {
+    const anotados = await manual.porPedidos(lista.map((l) => Number(l.pedido)));
+    return { linhas: lista.map((l) => completar(l, anotados.get(Number(l.pedido)))), editavel: true };
+  } catch (err) {
+    console.error(`[${new Date().toLocaleString('pt-BR')}] Follow-up sem anotações:`, err.message);
+    return { linhas: lista.map((l) => completar(l)), editavel: false };
+  }
+}
+
 async function painel(query) {
   const filtros = montarFiltros(query);
   const { porStatus, lista } = await repo.painel(filtros);
+  const { linhas, editavel } = await comAnotacoes(lista);
 
   // Resumo na ordem das regras, com os status que não apareceram zerados
   const resumo = Object.entries(repo.STATUS).map(([codigo, { texto, pendencia }]) => {
@@ -98,15 +156,19 @@ async function painel(query) {
     },
     resumo,
     entregas: ENTREGAS,
-    lista: lista.map(completar),
+    opcoes: OPCOES,
+    editavel,
+    lista: linhas,
   };
 }
 
-// Excel: como a aba BASE da planilha: STATUS e PENDÊNCIA? primeiro, depois os dados do pedido
-async function exportar(query) {
+// Excel: como a aba BASE da planilha: STATUS e PENDÊNCIA? primeiro, depois os dados do pedido.
+// "pedidos" (opcional) = os pedidos que sobraram nos filtros da tabela: o Excel traz só eles.
+async function exportar(query, pedidos = null) {
   const filtros = montarFiltros({ pendencia: 'todos', ...query });
   const { lista } = await repo.painel(filtros, 30000);
-  const linhas = lista.map(completar);
+  const escolhidos = Array.isArray(pedidos) ? new Set(pedidos.map(Number)) : null;
+  const { linhas } = await comAnotacoes(escolhidos ? lista.filter((l) => escolhidos.has(Number(l.pedido))) : lista);
 
   const workbook = excel.novaPlanilha();
   excel.adicionarTabela(workbook, 'Follow-up', {
@@ -116,6 +178,13 @@ async function exportar(query) {
     colunas: [
       { titulo: 'STATUS', chave: 'status_texto', largura: 60 },
       { titulo: 'PENDÊNCIA?', chave: 'pendencia', largura: 11 },
+      { titulo: 'SETOR ORIGEM PROBLEMA', chave: 'setor_origem', largura: 16 },
+      { titulo: 'RESPONSÁVEL ORIGEM PROBLEMA', chave: 'responsavel_origem', largura: 20 },
+      { titulo: 'SETOR RESPONSÁVEL PELA RESOLUÇÃO', chave: 'setor_resolucao', largura: 16 },
+      { titulo: 'PESSOA RESPONSÁVEL PELA RESOLUÇÃO', chave: 'responsavel_resolucao', largura: 20 },
+      { titulo: 'ACOMPANHAMENTO', chave: 'acompanhamento', largura: 26 },
+      { titulo: 'AÇÃO', chave: 'acao', largura: 22 },
+      { titulo: 'OBSERVAÇÃO', chave: 'observacao', largura: 50 },
       { titulo: 'VENDEDOR', chave: 'vendedor', largura: 22 },
       { titulo: 'PEDIDO', chave: 'pedido', tipo: 'codigo', largura: 10 },
       { titulo: 'EMPRESA', chave: 'empresa', tipo: 'codigo', largura: 9 },
@@ -129,6 +198,7 @@ async function exportar(query) {
       { titulo: 'N.º NFE', chave: 'nota', tipo: 'codigo', largura: 10 },
       { titulo: 'CUPOM FISCAL', chave: 'cupom_fiscal', largura: 24 },
       { titulo: 'DESPACHO', chave: 'despacho', tipo: 'codigo', largura: 10 },
+      { titulo: 'Cliente Prazo', chave: 'cliente_prazo', largura: 13 },
     ],
     linhas,
   });
@@ -137,4 +207,54 @@ async function exportar(query) {
   return { workbook, nomeArquivo };
 }
 
-module.exports = { painel, exportar };
+const numeroPedido = (valor) => {
+  const pedido = Number(valor);
+  if (!Number.isInteger(pedido) || pedido <= 0) throw new AppError('Número do pedido inválido');
+  return pedido;
+};
+
+// Confere os campos recebidos (lista fechada ou tamanho do texto). Vazio = apagar o campo.
+function validarCampos(corpo) {
+  const campos = {};
+  for (const [campo, valor] of Object.entries(corpo || {})) {
+    const regra = REGRAS_CAMPOS[campo];
+    if (!regra) throw new AppError(`Campo "${campo}" não pode ser editado`);
+    const texto = valor === null || valor === undefined ? '' : String(valor).trim();
+    if (texto && regra.lista && !regra.lista.includes(texto)) {
+      throw new AppError(`"${texto}" não é uma opção de ${campo}`);
+    }
+    if (regra.maximo && texto.length > regra.maximo) {
+      throw new AppError(`${campo}: no máximo ${regra.maximo} caracteres`);
+    }
+    campos[campo] = texto || null;
+  }
+  if (!Object.keys(campos).length) throw new AppError('Nada para salvar');
+  return campos;
+}
+
+// Grava o que a pessoa mudou numa linha. Só os campos enviados.
+async function salvar(pedidoTexto, corpo, usuario) {
+  const pedido = numeroPedido(pedidoTexto);
+  const linha = await manual.salvar(pedido, validarCampos(corpo), usuario || 'sem nome');
+  return { ...linha, pedido };
+}
+
+// Edição em lote: os mesmos campos em vários pedidos marcados na tela.
+// Cada pedido é gravado à parte (com o seu histórico), um depois do outro.
+const MAXIMO_LOTE = 1000;
+async function salvarLote(corpo, usuario) {
+  const pedidos = [...new Set((corpo?.pedidos ?? []).map(numeroPedido))];
+  if (!pedidos.length) throw new AppError('Marque pelo menos um pedido');
+  if (pedidos.length > MAXIMO_LOTE) throw new AppError(`No máximo ${MAXIMO_LOTE} pedidos de uma vez`);
+  const campos = validarCampos(corpo?.campos);
+  for (const pedido of pedidos) await manual.salvar(pedido, campos, usuario || 'sem nome');
+  const salvos = await manual.porPedidos(pedidos);
+  return { salvos: pedidos.length, linhas: pedidos.map((p) => ({ ...salvos.get(p), pedido: p })) };
+}
+
+async function historico(pedidoTexto) {
+  const pedido = numeroPedido(pedidoTexto);
+  return { pedido, historico: await manual.historico(pedido) };
+}
+
+module.exports = { painel, exportar, salvar, salvarLote, historico };

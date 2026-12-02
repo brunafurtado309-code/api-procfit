@@ -1,6 +1,7 @@
 // Financeiro > Contas a receber > Follow-up de pedidos (dez/2026).
 // Uma chamada (/financeiro/follow-up) traz o resumo por status do período e a lista filtrada
-// (padrão: só pendências). Clicar num cartão de status filtra a lista; a paginação é feita aqui na tela.
+// (padrão: só pendências). Clicar num cartão de status filtra a lista. Os filtros de cada coluna
+// (linha embaixo do cabeçalho) e a paginação são feitos aqui na tela, sem ir de novo ao banco.
 (function () {
   const el = (id) => document.getElementById(id);
   const n = (v) => Number(v) || 0;
@@ -14,6 +15,9 @@
   let statusEscolhido = null; // cartão clicado
   let pagina = 1;
   let porPagina = 20;
+  const colunas = {}; // filtros da linha embaixo do cabeçalho: { chave: valor }
+  const marcados = new Set(); // pedidos marcados para a edição em lote
+  let listaVisivel = []; // pedidos que passaram nos filtros da tabela (todas as páginas)
 
   const criar = (tag, classe, texto) => {
     const e = document.createElement(tag);
@@ -105,6 +109,12 @@
   function desenhar() {
     desenharTotais();
     desenharCartoes();
+    montarFiltrosColuna();
+    preencherPessoas();
+    preencherLote();
+    el('aviso-edicao').hidden = dados.editavel;
+    el('aviso-edicao').textContent = dados.editavel ? ''
+      : 'O banco do painel não respondeu: as anotações não aparecem e não dá para editar agora. Atualize em instantes.';
     desenharLista();
   }
 
@@ -137,14 +147,199 @@
     }));
   }
 
+
+  // ---------- Filtros de cada coluna (linha embaixo do cabeçalho) ----------
+  // Mesma ordem das colunas da tabela. tipo: 'lista' (valores que aparecem), 'opcoes' (fixas),
+  // 'texto' (contém) ou null (coluna sem filtro). teste(linha, valor) diz se a linha passa.
+  const temValor = (v) => v !== null && v !== undefined && v !== '';
+  const FILTROS_COLUNA = [
+    { chave: 'marcar', tipo: null },
+    { chave: 'status', tipo: 'lista', valor: (l) => l.status_texto },
+    { chave: 'pendencia', tipo: 'opcoes', opcoes: [['Sim', 'Sim'], ['Não', 'Não']], teste: (l, v) => l.pendencia === v },
+    { chave: 'dias', tipo: 'opcoes', opcoes: [['7', 'até 7'], ['15', '8 a 15'], ['30', '16 a 30'], ['31', 'mais de 30']],
+      teste: (l, v) => {
+        const d = diasDesde(l.dia);
+        return { 7: d <= 7, 15: d >= 8 && d <= 15, 30: d >= 16 && d <= 30, 31: d > 30 }[v];
+      } },
+    { chave: 'observacao', tipo: 'texto', valor: (l) => l.observacao },
+    { chave: 'acompanhamento', tipo: 'lista', valor: (l) => l.acompanhamento },
+    { chave: 'acao', tipo: 'lista', valor: (l) => l.acao },
+    { chave: 'setor_origem', tipo: 'lista', valor: (l) => l.setor_origem },
+    { chave: 'responsavel_origem', tipo: 'texto', valor: (l) => l.responsavel_origem },
+    { chave: 'setor_resolucao', tipo: 'lista', valor: (l) => l.setor_resolucao },
+    { chave: 'responsavel_resolucao', tipo: 'texto', valor: (l) => l.responsavel_resolucao },
+    { chave: 'historico', tipo: null },
+    { chave: 'vendedor', tipo: 'lista', valor: (l) => l.vendedor },
+    { chave: 'pedido', tipo: 'texto', valor: (l) => String(l.pedido) },
+    { chave: 'empresa', tipo: 'lista', valor: (l) => (temValor(l.empresa) ? String(l.empresa) : '') },
+    { chave: 'data', tipo: 'texto', valor: (l) => dataBR(l.dia) },
+    { chave: 'entrega', tipo: 'lista', valor: (l) => l.entrega },
+    { chave: 'cliente', tipo: 'texto', valor: (l) => `${l.cod_cliente ?? ''} ${l.cliente ?? ''}` },
+    { chave: 'frete', tipo: 'opcoes', opcoes: [['com', 'Com frete'], ['sem', 'Sem frete']],
+      teste: (l, v) => (n(l.frete) > 0) === (v === 'com') },
+    { chave: 'valor', tipo: null },
+    { chave: 'saldo', tipo: 'opcoes', opcoes: [['com', 'Com saldo'], ['sem', 'Sem saldo']],
+      teste: (l, v) => (n(l.saldo) > 0.009) === (v === 'com') },
+    { chave: 'nota', tipo: 'opcoes', opcoes: [['com', 'Com NF-e'], ['sem', 'Sem NF-e']],
+      teste: (l, v) => temValor(l.nota) === (v === 'com') },
+    { chave: 'cupom', tipo: 'opcoes',
+      opcoes: [['A', 'Cupom ativo'], ['C', 'Cupom cancelado'], ['P', 'Pendente emitir'], ['-', 'Sem cupom']],
+      teste: (l, v) => {
+        const c = l.cupom_fiscal || '';
+        if (v === 'A') return c.startsWith('STATUS: A');
+        if (v === 'C') return c.startsWith('STATUS: C');
+        if (v === 'P') return c === 'PENDENTE EMITIR CUPOM';
+        return c === '';
+      } },
+    { chave: 'despacho', tipo: 'opcoes', opcoes: [['com', 'Em carga'], ['sem', 'Sem carga']],
+      teste: (l, v) => temValor(l.despacho) === (v === 'com') },
+    { chave: 'cliente_prazo', tipo: 'lista', valor: (l) => l.cliente_prazo },
+  ];
+
+  function passaNosFiltros(l) {
+    return FILTROS_COLUNA.every((f) => {
+      const v = colunas[f.chave];
+      if (!f.tipo || !temValor(v)) return true;
+      if (f.teste) return f.teste(l, v);
+      const texto = String(f.valor(l) ?? '');
+      if (f.tipo === 'texto') return texto.toLowerCase().includes(String(v).toLowerCase());
+      return texto === v;
+    });
+  }
+
+  // Monta (ou remonta, a cada carga) a linha de filtros, mantendo o que já estava escolhido
+  function montarFiltrosColuna() {
+    const linha = el('linha-filtros');
+    linha.replaceChildren(...FILTROS_COLUNA.map((f) => {
+      const th = criar('th');
+      if (!f.tipo) return th;
+      let campo;
+      if (f.tipo === 'texto') {
+        campo = criar('input');
+        campo.type = 'search';
+        campo.placeholder = 'contém…';
+        campo.value = colunas[f.chave] ?? '';
+        campo.addEventListener('input', () => { colunas[f.chave] = campo.value.trim(); pagina = 1; desenharLista(); });
+      } else {
+        campo = criar('select');
+        campo.append(new Option('Todos', ''));
+        const opcoes = f.tipo === 'opcoes' ? f.opcoes
+          : [...new Set(dados.lista.map((l) => f.valor(l)).filter(temValor))]
+            .sort((a, b) => String(a).localeCompare(String(b), 'pt-BR', { numeric: true }))
+            .map((v) => [v, v]);
+        for (const [valor, rotulo] of opcoes) campo.append(new Option(rotulo, valor));
+        // O que estava escolhido some da lista (ex.: mudou o período): volta para "Todos"
+        if (opcoes.some(([valor]) => valor === colunas[f.chave])) campo.value = colunas[f.chave];
+        else delete colunas[f.chave];
+        campo.addEventListener('change', () => { colunas[f.chave] = campo.value; pagina = 1; desenharLista(); });
+      }
+      campo.setAttribute('aria-label', `Filtrar coluna ${f.chave}`);
+      th.append(campo);
+      return th;
+    }));
+  }
+
+  function limparFiltrosColuna() {
+    for (const k of Object.keys(colunas)) delete colunas[k];
+    montarFiltrosColuna();
+    pagina = 1;
+    desenharLista();
+  }
+
+  // ---------- Parte manual: campos editáveis na própria linha ----------
+  // Cada mudança vai na hora para /financeiro/follow-up/:pedido (banco do painel) e fica no histórico.
+  const QUANDO = (iso) => (iso ? new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '');
+
+  async function gravar(linha, campo, valor, td) {
+    td.classList.remove('salvo', 'erro-salvar');
+    td.classList.add('salvando');
+    try {
+      const url = new URL(`/financeiro/follow-up/${linha.pedido}`, location.origin);
+      const r = await fetch(url, {
+        method: 'PUT',
+        headers: { 'x-api-key': chave(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ [campo]: valor }),
+      });
+      const corpo = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(corpo.erro || 'Não foi possível salvar.');
+      linha[campo] = corpo[campo] ?? null;
+      if (campo === 'acompanhamento') linha.acompanhamento = corpo.acompanhamento || 'Aguardando auditoria';
+      linha.alterado_por = corpo.alterado_por;
+      linha.alterado_em = corpo.alterado_em;
+      td.closest('tr').title = textoAlteracao(linha);
+      td.classList.add('salvo');
+      setTimeout(() => td.classList.remove('salvo'), 1500);
+      status(`Pedido ${linha.pedido} salvo.`);
+    } catch (erro) {
+      td.classList.add('erro-salvar');
+      status(`Pedido ${linha.pedido}: ${erro.message}`, true);
+    } finally {
+      td.classList.remove('salvando');
+    }
+  }
+
+  const textoAlteracao = (l) => (l.alterado_por ? `Última anotação: ${l.alterado_por} em ${QUANDO(l.alterado_em)}` : '');
+
+  function campoLista(linha, campo, opcoes, { travado = false, motivo = '' } = {}) {
+    const td = criar('td', 'sem-quebra esquerda coluna-manual');
+    const select = criar('select', 'campo-linha');
+    select.append(new Option('—', ''));
+    for (const o of opcoes) select.append(new Option(o, o));
+    select.value = linha[campo] ?? '';
+    select.disabled = travado || !dados.editavel;
+    if (motivo) select.title = motivo;
+    select.setAttribute('aria-label', `${campo} do pedido ${linha.pedido}`);
+    select.addEventListener('change', () => gravar(linha, campo, select.value, td));
+    td.append(select);
+    return td;
+  }
+
+  function campoTexto(linha, campo, { largo = false, lista = '' } = {}) {
+    const td = criar('td', 'sem-quebra esquerda coluna-manual');
+    const input = criar('input', `campo-linha${largo ? ' campo-linha--largo' : ''}`);
+    input.type = 'text';
+    input.value = linha[campo] ?? '';
+    input.maxLength = largo ? 1000 : 80;
+    input.disabled = !dados.editavel;
+    input.placeholder = dados.editavel ? (largo ? 'escrever o que ocorreu…' : 'escrever…') : '';
+    if (lista) input.setAttribute('list', lista);
+    if (largo && input.value) input.title = input.value;
+    input.setAttribute('aria-label', `${campo} do pedido ${linha.pedido}`);
+    // Salva ao sair do campo ou com Enter (só se mudou)
+    const salvarSeMudou = () => {
+      const valor = input.value.trim();
+      if (valor === (linha[campo] ?? '')) return;
+      if (largo) input.title = valor;
+      gravar(linha, campo, valor, td);
+    };
+    input.addEventListener('blur', salvarSeMudou);
+    input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); input.blur(); } });
+    td.append(input);
+    return td;
+  }
+
+  function preencherPessoas() {
+    const nomes = [...new Set(dados.lista.flatMap((l) => [l.vendedor, l.responsavel_origem, l.responsavel_resolucao])
+      .filter(temValor))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    el('lista-pessoas').replaceChildren(...nomes.map((nome) => new Option(nome, nome)));
+  }
+
   function desenharLista() {
-    const lista = dados.lista;
+    const filtrando = FILTROS_COLUNA.some((f) => f.tipo && temValor(colunas[f.chave]));
+    const lista = filtrando ? dados.lista.filter(passaNosFiltros) : dados.lista;
+    listaVisivel = lista;
+    el('limpar-colunas').hidden = !filtrando;
     const escolhido = dados.resumo.find((s) => s.status === statusEscolhido);
     const rotulo = escolhido ? escolhido.texto
       : { sim: 'só pendências', todos: 'todos os pedidos', nao: 'sem pendência' }[el('filtro-pendencia').value];
-    el('titulo-lista').textContent = `Pedidos · ${rotulo} (${inteiro(lista.length)})`;
+    const saldo = lista.reduce((t, l) => t + n(l.saldo), 0);
+    el('titulo-lista').textContent = `Pedidos · ${rotulo} (${inteiro(lista.length)}`
+      + `${filtrando ? ` de ${inteiro(dados.lista.length)}, filtrados na tabela` : ''})`
+      + `${saldo > 0.009 ? ` · saldo ${moeda(saldo)}` : ''}`;
     el('explica-lista').textContent = 'Mesmas colunas da planilha de follow-up. "Dias" = dias desde o pedido. '
-      + 'Clique no nº do pedido para ver produtos, nota, cupom e títulos.'
+      + 'As colunas em destaque são editáveis: escolha ou escreva e o painel salva na hora. '
+      + 'Para mudar vários de uma vez, marque na primeira coluna (a de cima marca todos os filtrados). '
+      + '"ver" mostra o histórico do pedido. Clique no nº do pedido para ver produtos, nota, cupom e títulos.'
       + (lista.length >= 5000 ? ' A lista mostra os 5.000 mais recentes; o Excel traz todos.' : '');
 
     const inicio = (pagina - 1) * porPagina;
@@ -156,10 +351,35 @@
     const linhas = lista.slice(inicio, inicio + porPagina).map((l) => {
       const tr = criar('tr');
       if (l.pendencia === 'Sim') tr.className = 'linha-vencida';
+      tr.title = textoAlteracao(l);
+      const marcar = criar('input');
+      marcar.type = 'checkbox';
+      marcar.checked = marcados.has(l.pedido);
+      marcar.disabled = !dados.editavel;
+      marcar.setAttribute('aria-label', `Marcar pedido ${l.pedido}`);
+      marcar.addEventListener('change', () => {
+        if (marcar.checked) marcados.add(l.pedido); else marcados.delete(l.pedido);
+        atualizarLote();
+      });
+      const verHistorico = criar('button', 'botao-texto', 'ver');
+      verHistorico.type = 'button';
+      verHistorico.setAttribute('aria-label', `Histórico do pedido ${l.pedido}`);
+      verHistorico.addEventListener('click', () => abrirHistorico(l));
       tr.append(
+        celula(marcar, 'coluna-marcar'),
         celula(l.status_texto, 'esquerda'),
         celula(l.pendencia, l.pendencia === 'Sim' ? 'negativo' : ''),
         celula(inteiro(diasDesde(l.dia))),
+        campoTexto(l, 'observacao', { largo: true }),
+        campoLista(l, 'acompanhamento', dados.opcoes.acompanhamentos, {
+          travado: l.pendencia !== 'Sim', motivo: l.pendencia !== 'Sim' ? 'Sem pendência no sistema: resolvido' : '',
+        }),
+        campoLista(l, 'acao', dados.opcoes.acoes),
+        campoLista(l, 'setor_origem', dados.opcoes.setores),
+        campoTexto(l, 'responsavel_origem', { lista: 'lista-pessoas' }),
+        campoLista(l, 'setor_resolucao', dados.opcoes.setores),
+        campoTexto(l, 'responsavel_resolucao', { lista: 'lista-pessoas' }),
+        celula(verHistorico),
         celula(l.vendedor || '—', 'esquerda'),
         celula(pedidoJanela.link(l.pedido)),
         celula(l.empresa),
@@ -172,17 +392,140 @@
         celula(l.nota ?? '—'),
         celula(l.cupom_fiscal || '—', 'esquerda'),
         celula(l.despacho ?? '—'),
+        celula(l.cliente_prazo || '—', 'esquerda'),
       );
       return tr;
     });
     if (!linhas.length) {
       const tr = criar('tr');
-      const td = celula('Nenhum pedido com esses filtros.', 'vazio');
-      td.colSpan = 15;
+      const td = celula(filtrando ? 'Nenhum pedido com os filtros da tabela.' : 'Nenhum pedido com esses filtros.', 'vazio');
+      td.colSpan = 25;
       tr.append(td);
       linhas.push(tr);
     }
     el('tabela').tBodies[0].replaceChildren(...linhas);
+    atualizarLote();
+  }
+
+  // ---------- Edição em lote ----------
+  const CAMPOS_LOTE = ['acompanhamento', 'acao', 'setor_origem', 'setor_resolucao', 'responsavel_resolucao'];
+
+  function preencherLote() {
+    const listas = {
+      acompanhamento: dados.opcoes.acompanhamentos, acao: dados.opcoes.acoes,
+      setor_origem: dados.opcoes.setores, setor_resolucao: dados.opcoes.setores,
+    };
+    for (const [campo, opcoes] of Object.entries(listas)) {
+      const select = el(`lote-${campo}`);
+      if (select.options.length) continue;
+      select.append(new Option('não mudar', ''), new Option('(apagar)', '__apagar__'));
+      for (const o of opcoes) select.append(new Option(o, o));
+    }
+  }
+
+  function atualizarLote() {
+    // Some da marcação o que não está mais na lista (ex.: mudou o período)
+    const existentes = new Set(dados.lista.map((l) => l.pedido));
+    for (const p of [...marcados]) if (!existentes.has(p)) marcados.delete(p);
+    el('barra-lote').hidden = marcados.size === 0;
+    el('lote-contagem').textContent = `${inteiro(marcados.size)} ${marcados.size === 1 ? 'pedido marcado' : 'pedidos marcados'}`;
+    const todos = el('marcar-todos');
+    const visiveisMarcados = listaVisivel.filter((l) => marcados.has(l.pedido)).length;
+    todos.checked = listaVisivel.length > 0 && visiveisMarcados === listaVisivel.length;
+    todos.indeterminate = visiveisMarcados > 0 && visiveisMarcados < listaVisivel.length;
+    todos.disabled = !dados.editavel || !listaVisivel.length;
+  }
+
+  // Marca ou desmarca TODOS os pedidos filtrados na tabela (de todas as páginas)
+  function marcarTodos() {
+    const marcar = el('marcar-todos').checked;
+    for (const l of listaVisivel) if (marcar) marcados.add(l.pedido); else marcados.delete(l.pedido);
+    desenharLista();
+  }
+
+  async function aplicarLote() {
+    const campos = {};
+    for (const campo of CAMPOS_LOTE) {
+      const valor = el(`lote-${campo}`).value.trim();
+      if (!valor) continue;
+      campos[campo] = valor === '__apagar__' ? '' : valor;
+    }
+    if (!Object.keys(campos).length) { status('Escolha pelo menos um campo para aplicar.', true); return; }
+    const total = marcados.size;
+    const resumo = Object.entries(campos).map(([c, v]) => `${ROTULOS[c]}: ${v || '(apagar)'}`).join(' · ');
+    if (!window.confirm(`Aplicar em ${total} ${total === 1 ? 'pedido' : 'pedidos'}?\n\n${resumo}`)) return;
+
+    const botao = el('lote-aplicar');
+    botao.disabled = true;
+    status(`Salvando ${total} pedidos…`);
+    try {
+      const r = await fetch(new URL('/financeiro/follow-up/lote', location.origin), {
+        method: 'PUT',
+        headers: { 'x-api-key': chave(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pedidos: [...marcados], campos }),
+      });
+      const corpo = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(corpo.erro || 'Não foi possível salvar.');
+      const porPedido = new Map(corpo.linhas.map((x) => [Number(x.pedido), x]));
+      for (const l of dados.lista) {
+        const novo = porPedido.get(Number(l.pedido));
+        if (!novo) continue;
+        for (const c of Object.keys(ROTULOS)) if (c in novo) l[c] = novo[c] ?? null;
+        if (l.pendencia === 'Sim') l.acompanhamento = novo.acompanhamento || 'Aguardando auditoria';
+        else l.acompanhamento = 'Resolvido';
+        l.alterado_por = novo.alterado_por;
+        l.alterado_em = novo.alterado_em;
+      }
+      marcados.clear();
+      for (const campo of CAMPOS_LOTE) el(`lote-${campo}`).value = '';
+      montarFiltrosColuna();
+      desenharLista();
+      status(`${inteiro(corpo.salvos)} pedidos salvos.`);
+    } catch (erro) {
+      status(erro.message, true);
+    } finally {
+      botao.disabled = false;
+    }
+  }
+
+  // ---------- Histórico de um pedido ----------
+  const ROTULOS = {
+    acompanhamento: 'Acompanhamento', acao: 'Ação', observacao: 'Observação',
+    setor_origem: 'Setor origem', responsavel_origem: 'Responsável origem',
+    setor_resolucao: 'Setor da resolução', responsavel_resolucao: 'Pessoa da resolução',
+  };
+
+  async function abrirHistorico(linha) {
+    const janela = el('janela-historico');
+    el('historico-titulo').textContent = `Histórico do pedido ${linha.pedido}`;
+    el('historico-explica').textContent = `${linha.cod_cliente ?? ''} · ${linha.cliente || ''} — carregando…`;
+    el('historico-linhas').replaceChildren();
+    janela.showModal();
+    try {
+      const r = await fetch(new URL(`/financeiro/follow-up/${linha.pedido}/historico`, location.origin), {
+        headers: { 'x-api-key': chave() },
+      });
+      const corpo = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(corpo.erro || 'Não foi possível carregar o histórico.');
+      const itens = corpo.historico ?? [];
+      el('historico-explica').textContent = `${linha.cod_cliente ?? ''} · ${linha.cliente || ''} — `
+        + (itens.length ? `${itens.length} ${itens.length === 1 ? 'mudança' : 'mudanças'}, da mais recente para a mais antiga.`
+          : 'nenhuma anotação ainda.');
+      el('historico-linhas').replaceChildren(...itens.map((h) => {
+        const tr = criar('tr');
+        const importacao = h.campo === 'importacao';
+        tr.append(
+          celula(QUANDO(h.alterado_em), 'esquerda'),
+          celula(h.alterado_por || '—', 'esquerda'),
+          celula(importacao ? 'Importação' : (ROTULOS[h.campo] ?? h.campo), 'esquerda'),
+          celula(importacao ? '' : (h.antes || '—'), 'esquerda'),
+          celula(h.depois || '—', 'esquerda'),
+        );
+        return tr;
+      }));
+    } catch (erro) {
+      el('historico-explica').textContent = erro.message;
+    }
   }
 
   async function baixarExcel() {
@@ -190,7 +533,21 @@
     botao.disabled = true;
     status('Gerando o Excel…');
     try {
-      const r = await api('/financeiro/follow-up/excel', filtros());
+      // Com filtro na tabela, manda os pedidos que sobraram (POST); sem filtro, os filtros de cima bastam
+      const filtrando = listaVisivel.length !== dados?.lista.length;
+      let r;
+      if (filtrando) {
+        const url = new URL('/financeiro/follow-up/excel', location.origin);
+        for (const [k, v] of Object.entries(filtros())) if (v) url.searchParams.set(k, v);
+        if (typeof modulos !== 'undefined') modulos.marcarLoja(url);
+        r = await fetch(url, {
+          method: 'POST',
+          headers: { 'x-api-key': chave(), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pedidos: listaVisivel.map((l) => l.pedido) }),
+        });
+      } else {
+        r = await api('/financeiro/follow-up/excel', filtros());
+      }
       if (!r.ok) { const c = await r.json().catch(() => ({})); throw new Error(c.erro || 'Não foi possível gerar a planilha.'); }
       const nome = ((r.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/) || [])[1] || 'follow-up-pedidos.xlsx';
       const link = document.createElement('a');
@@ -257,6 +614,11 @@
       el(id).addEventListener('change', () => { statusEscolhido = null; carregar(); });
     }
     el('baixar-excel').addEventListener('click', baixarExcel);
+    el('limpar-colunas').addEventListener('click', limparFiltrosColuna);
+    el('marcar-todos').addEventListener('change', marcarTodos);
+    el('lote-aplicar').addEventListener('click', aplicarLote);
+    el('lote-desmarcar').addEventListener('click', () => { marcados.clear(); desenharLista(); });
+    el('historico-fechar').addEventListener('click', () => el('janela-historico').close());
     carregar();
   });
 })();

@@ -12,7 +12,7 @@
   <script src="js/pedido.js" defer></script>
   <script src="js/followup.js" defer></script>
 </head>
-<body>
+<body class="tela-followup">
   <header class="topo">
     <div>
       <p class="marca">Belo Norte</p>
@@ -105,16 +105,44 @@
       <section class="bloco" aria-labelledby="titulo-lista">
         <div class="bloco-topo">
           <h2 id="titulo-lista">Pedidos</h2>
+          <button id="limpar-colunas" type="button" class="botao-texto" hidden>Limpar filtros da tabela</button>
         </div>
         <p class="bloco__descricao" id="explica-lista"></p>
+        <p class="aviso-edicao" id="aviso-edicao" hidden></p>
+        <!-- Nomes para os campos de responsável (vendedores que aparecem na lista) -->
+        <datalist id="lista-pessoas"></datalist>
+        <!-- Edição em lote: aparece quando há pedidos marcados na primeira coluna -->
+        <div class="barra-lote" id="barra-lote" hidden>
+          <strong id="lote-contagem"></strong>
+          <label>Acompanhamento <select id="lote-acompanhamento"></select></label>
+          <label>Ação <select id="lote-acao"></select></label>
+          <label>Setor origem <select id="lote-setor_origem"></select></label>
+          <label>Setor da resolução <select id="lote-setor_resolucao"></select></label>
+          <label>Pessoa da resolução
+            <input id="lote-responsavel_resolucao" type="text" maxlength="80" list="lista-pessoas" placeholder="não mudar">
+          </label>
+          <button id="lote-aplicar" type="button">Aplicar aos marcados</button>
+          <button id="lote-desmarcar" type="button" class="botao-secundario">Desmarcar</button>
+        </div>
         <div id="paginador"></div>
         <div class="tabela-rolagem">
           <table class="tabela" id="tabela">
             <thead>
               <tr>
+                <th scope="col" class="coluna-marcar">
+                  <input type="checkbox" id="marcar-todos" aria-label="Marcar todos os pedidos filtrados">
+                </th>
                 <th scope="col" class="esquerda">Status</th>
                 <th scope="col">Pendência?</th>
                 <th scope="col">Dias</th>
+                <th scope="col" class="esquerda coluna-manual">Observação (o que ocorreu)</th>
+                <th scope="col" class="esquerda coluna-manual">Acompanhamento</th>
+                <th scope="col" class="esquerda coluna-manual">Ação</th>
+                <th scope="col" class="esquerda coluna-manual">Setor origem do problema</th>
+                <th scope="col" class="esquerda coluna-manual">Responsável origem</th>
+                <th scope="col" class="esquerda coluna-manual">Setor da resolução</th>
+                <th scope="col" class="esquerda coluna-manual">Pessoa da resolução</th>
+                <th scope="col">Histórico</th>
                 <th scope="col" class="esquerda">Vendedor</th>
                 <th scope="col">Pedido</th>
                 <th scope="col">Empresa</th>
@@ -127,13 +155,38 @@
                 <th scope="col">N.º NF-e</th>
                 <th scope="col" class="esquerda">Cupom fiscal</th>
                 <th scope="col">Despacho</th>
+                <th scope="col" class="esquerda">Cliente prazo</th>
               </tr>
+              <!-- Filtros de cada coluna (montados pelo followup.js): agem na lista já carregada -->
+              <tr class="linha-filtros" id="linha-filtros"></tr>
             </thead>
             <tbody></tbody>
           </table>
         </div>
       </section>
     </div>
+    <!-- Histórico de um pedido: quem mudou o quê na parte manual -->
+    <dialog class="historico-followup" id="janela-historico" aria-labelledby="historico-titulo">
+      <div class="historico-followup__topo">
+        <h2 id="historico-titulo">Histórico</h2>
+        <button type="button" class="botao-secundario" id="historico-fechar">Fechar</button>
+      </div>
+      <p class="bloco__descricao" id="historico-explica"></p>
+      <div class="tabela-rolagem">
+        <table class="tabela">
+          <thead>
+            <tr>
+              <th scope="col" class="esquerda">Quando</th>
+              <th scope="col" class="esquerda">Quem</th>
+              <th scope="col" class="esquerda">Campo</th>
+              <th scope="col" class="esquerda">Era</th>
+              <th scope="col" class="esquerda">Ficou</th>
+            </tr>
+          </thead>
+          <tbody id="historico-linhas"></tbody>
+        </table>
+      </div>
+    </dialog>
   </main>
 </body>
 </html>

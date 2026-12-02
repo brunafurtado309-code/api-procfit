@@ -17,6 +17,12 @@ router.get('/visao-geral', visaoGeral.painel);
 // Follow-up de pedidos (a planilha "Pedidos Follow-Up"): status de cada pedido e o Excel
 router.get('/follow-up', followup.painel);
 router.get('/follow-up/excel', followup.excel);
+router.post('/follow-up/excel', followup.excel); // só os pedidos filtrados na tabela (lista no corpo)
+// Parte manual de cada pedido (fica no banco do painel): grava e mostra o histórico de mudanças.
+// /lote vem antes de /:pedido (o Express testa na ordem)
+router.put('/follow-up/lote', followup.salvarLote);
+router.put('/follow-up/:pedido', followup.salvar);
+router.get('/follow-up/:pedido/historico', followup.historico);
 
 router.get('/resumo', controller.resumo);
 // Pedidos não pagos ainda sem título (somam no Total a receber)
