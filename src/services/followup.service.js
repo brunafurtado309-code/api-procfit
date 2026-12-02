@@ -4,9 +4,11 @@
 const AppError = require('../utils/AppError');
 const repo = require('../repositories/followup.repository');
 const manual = require('../repositories/followup-acompanhamento.repository');
+const historicoStatus = require('../repositories/followup-status.repository');
 const excel = require('../utils/excel');
 
 const DATA_ISO = /^\d{4}-\d{2}-\d{2}$/;
+const dataBR = (valor) => valor.split('-').reverse().join('/');
 const UM_DIA = 24 * 60 * 60 * 1000;
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
@@ -65,15 +67,18 @@ function inteiro(valor, nome) {
   return numero;
 }
 
-// Período padrão: últimos 30 dias; no máximo 1 ano (a consulta olha pedido, nota, cupom, título e carga)
+// Período: SEM data inicial = desde o início (todos os pedidos até a data final). Dez/2026: é o
+// padrão da tela, para nenhuma pendência antiga sumir só porque saiu dos últimos 30/60 dias.
+// Com data inicial escolhida, no máximo 1 ano (a consulta olha pedido, nota, cupom, título e carga).
 function montarFiltros(query) {
-  let inicio = data(query.inicio, 'inicio');
+  const inicio = data(query.inicio, 'inicio');
   let fim = data(query.fim, 'fim');
   if (!fim) fim = iso(new Date());
-  if (!inicio) inicio = iso(new Date(new Date(`${fim}T12:00:00`).getTime() - 29 * UM_DIA));
-  if (inicio > fim) throw new AppError('A data inicial não pode ser depois da final');
-  const dias = Math.round((new Date(`${fim}T12:00:00`) - new Date(`${inicio}T12:00:00`)) / UM_DIA) + 1;
-  if (dias > 366) throw new AppError('Escolha um período de no máximo 1 ano');
+  if (inicio) {
+    if (inicio > fim) throw new AppError('A data inicial não pode ser depois da final');
+    const dias = Math.round((new Date(`${fim}T12:00:00`) - new Date(`${inicio}T12:00:00`)) / UM_DIA) + 1;
+    if (dias > 366) throw new AppError('Escolha um período de no máximo 1 ano, ou deixe a data inicial vazia (desde o início)');
+  }
 
   const filtros = { inicio, fim };
   filtros.empresa = inteiro(query.empresa, 'empresa'); // loja escolhida no menu; vazio = todas
@@ -133,10 +138,23 @@ async function comAnotacoes(lista) {
   }
 }
 
-async function painel(query) {
+// Histórico de status: ao abrir a tela, grava no Neon os pedidos do período que mudaram de status
+// (followup-status.repository.js). Se o banco do painel estiver fora, a tela abre igual; só essa
+// abertura não fica registrada (a próxima registra a mudança).
+async function registrarStatus(todos, usuario) {
+  try {
+    return await historicoStatus.sincronizar(todos, usuario);
+  } catch (err) {
+    console.error(`[${new Date().toLocaleString('pt-BR')}] Follow-up sem histórico de status:`, err.message);
+    return null;
+  }
+}
+
+async function painel(query, usuario) {
   const filtros = montarFiltros(query);
-  const { porStatus, lista } = await repo.painel(filtros);
+  const { porStatus, lista, todos } = await repo.painel(filtros);
   const { linhas, editavel } = await comAnotacoes(lista);
+  await registrarStatus(todos, usuario);
 
   // Resumo na ordem das regras, com os status que não apareceram zerados
   const resumo = Object.entries(repo.STATUS).map(([codigo, { texto, pendencia }]) => {
@@ -173,7 +191,8 @@ async function exportar(query, pedidos = null) {
   const workbook = excel.novaPlanilha();
   excel.adicionarTabela(workbook, 'Follow-up', {
     titulo: 'Follow-up de pedidos',
-    subtitulo: `Pedidos de ${filtros.inicio.split('-').reverse().join('/')} a ${filtros.fim.split('-').reverse().join('/')}`,
+    subtitulo: filtros.inicio ? `Pedidos de ${dataBR(filtros.inicio)} a ${dataBR(filtros.fim)}`
+      : `Pedidos desde o início até ${dataBR(filtros.fim)}`,
     totais: true,
     colunas: [
       { titulo: 'STATUS', chave: 'status_texto', largura: 60 },
@@ -195,6 +214,7 @@ async function exportar(query, pedidos = null) {
       { titulo: 'VALOR FRETE', chave: 'frete', tipo: 'moeda', largura: 12, somar: true },
       { titulo: 'VALOR PEDIDO', chave: 'valor', tipo: 'moeda', largura: 14, somar: true },
       { titulo: 'SALDO DEVEDOR', chave: 'saldo', tipo: 'moeda', largura: 14, somar: true },
+      { titulo: 'VENCIMENTO BOLETO', chave: 'boleto_vence', tipo: 'data', largura: 12 },
       { titulo: 'N.º NFE', chave: 'nota', tipo: 'codigo', largura: 10 },
       { titulo: 'CUPOM FISCAL', chave: 'cupom_fiscal', largura: 24 },
       { titulo: 'DESPACHO', chave: 'despacho', tipo: 'codigo', largura: 10 },
@@ -203,7 +223,7 @@ async function exportar(query, pedidos = null) {
     linhas,
   });
 
-  const nomeArquivo = `follow-up-pedidos_${filtros.inicio}_a_${filtros.fim}.xlsx`;
+  const nomeArquivo = `follow-up-pedidos_${filtros.inicio || 'inicio'}_a_${filtros.fim}.xlsx`;
   return { workbook, nomeArquivo };
 }
 
@@ -252,9 +272,27 @@ async function salvarLote(corpo, usuario) {
   return { salvos: pedidos.length, linhas: pedidos.map((p) => ({ ...salvos.get(p), pedido: p })) };
 }
 
+// Histórico do pedido: as anotações (quem mudou o quê) e as mudanças de status no sistema, juntas,
+// da mais recente para a mais antiga. A mudança de status aparece como o campo "Status no sistema",
+// com o texto da planilha, e "Sistema" como autor (com o nome de quem estava com a tela aberta).
+const textoStatus = (codigo) => (codigo ? repo.STATUS[codigo]?.texto ?? codigo : null);
+
 async function historico(pedidoTexto) {
   const pedido = numeroPedido(pedidoTexto);
-  return { pedido, historico: await manual.historico(pedido) };
+  const [anotacoes, status] = await Promise.all([
+    manual.historico(pedido),
+    historicoStatus.historico(pedido).catch(() => []),
+  ]);
+  const mudancasStatus = status.map((s) => ({
+    campo: 'Status no sistema',
+    antes: s.status_anterior ? textoStatus(s.status_anterior) : '(primeiro registro)',
+    depois: textoStatus(s.status_novo),
+    alterado_por: s.visto_por ? `Sistema (tela aberta por ${s.visto_por})` : 'Sistema',
+    alterado_em: s.registrado_em,
+  }));
+  const tudo = [...anotacoes, ...mudancasStatus]
+    .sort((a, b) => new Date(b.alterado_em) - new Date(a.alterado_em));
+  return { pedido, historico: tudo };
 }
 
 module.exports = { painel, exportar, salvar, salvarLote, historico };

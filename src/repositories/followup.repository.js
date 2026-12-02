@@ -18,20 +18,31 @@
 // A PRIMEIRA que for verdadeira vale:
 //    1. ORCAMENTO          orçamento ou pendente de aprovação (mesmo se cancelado depois)
 //    2. CANCELADO          pedido cancelado
-//    3. CUPOM_CANCELADO    só tem cupom cancelado (STATUS 'C') e nenhum cupom válido
+//    3. CUPOM_CANCELADO    só tem cupom cancelado (STATUS 'C'), nenhum cupom válido e NENHUMA nota
+//                          válida. Dez/2026: antes não olhava a nota; na planilha de ago-nov/2026,
+//                          33 dos 79 "cupom cancelado" tinham virado venda com nota (4 com saldo).
+//                          Com nota, o pedido segue para as regras seguintes (pago, boleto, rota...).
 //    4. NOTA_CANCELADA     só tem nota cancelada na SEFAZ e nenhuma nota válida
 //    5. BONIFICACAO        nota com CFOP x.910
 //    6. FREEZER            nota com CFOP x.908 (comodato de freezer)
 //    7. FILIAIS_NEY        cliente é filial ou Ney (lista CLIENTES_FILIAIS_NEY)
 //    8. PAGO               sem saldo devedor e com nota ou cupom
 //    9. SEM_NOTA           sem saldo devedor, mas sem nota e sem cupom          (pendência)
-//   10. BOLETO             com saldo e com boleto em aberto
-//   11. ROTA_CONFERENCIA   com saldo, é rota e está numa carga (despacho)       (pendência)
-//   12. ROTA_FORA_CONTROLE com saldo, é rota e não está em nenhuma carga        (pendência)
-//   13. SEM_COMPROVANTE    com saldo e não é rota                               (pendência)
+//   10. BOLETO_VENCIDO     com saldo e com boleto em aberto JÁ VENCIDO (vencimento antes de hoje)
+//                          Dez/2026: antes todo boleto em aberto era "Boleto emitido e enviado", sem
+//                          pendência; na planilha de ago-nov/2026 eram 250 pedidos e R$ 436 mil fora
+//                          das pendências, inclusive boleto vencido e não pago.              (pendência)
+//   11. BOLETO             com saldo e com boleto em aberto ainda a vencer
+//   12. ROTA_CONFERENCIA   com saldo, é rota e está numa carga (despacho)       (pendência)
+//   13. ROTA_FORA_CONTROLE com saldo, é rota e não está em nenhuma carga        (pendência)
+//   14. SEM_COMPROVANTE    com saldo e não é rota                               (pendência)
 //
-// Saldo devedor (como a coluna SALDO DEVEDOR da planilha): a soma do saldo dos títulos do pedido
-// (ligados pelo pedido ou pela nota do pedido). Pedido SEM título tem saldo zero.
+// Saldo devedor (como a coluna SALDO DEVEDOR da planilha): a soma do saldo dos títulos DO CLIENTE
+// ligados ao pedido, pela regra ÚNICA do painel (titulos-pedidos.js, a mesma do Contas a receber):
+// pelo pedido, pela nota, renegociados e do acerto de despacho. Título de cartão (adquirente) não
+// é dívida do cliente e fica fora. Pedido SEM título tem saldo zero.
+//   Dez/2026: antes o Follow-up tinha o cálculo dele (só pedido e nota, contando cartão) e podia
+//   mostrar um saldo diferente do Contas a receber para o mesmo pedido.
 //   Dez/2026: antes, pedido sem título entrava com o valor cheio. Na planilha de nov/2026 isso tirava
 //   85 dos 86 "Finalizado, mas não foi emitida nota fiscal" (eles ganhavam saldo e iam para
 //   "sem comprovante" e para os status de rota) e inflava as pendências (431 x 257).
@@ -41,7 +52,8 @@
 // no PROCFIT (Orçamento / Pendente Aprovação) vale antes do cancelamento.
 
 const { sql, getPool } = require('../config/db');
-const { montarBase, PEDIDOS_DO_PERIODO, TAB_NOTA_FISCAL } = require('./faturamento.repository');
+const { montarBase, PEDIDOS_DO_PERIODO } = require('./faturamento.repository');
+const { TITULOS_DOS_PEDIDOS } = require('./titulos-pedidos');
 
 // Clientes que a planilha trata como "Filiais ou Ney" (tirados das planilhas de ago-nov/2026)
 const CLIENTES_FILIAIS_NEY = [5790, 7247, 7248, 7250, 7314];
@@ -61,6 +73,7 @@ const STATUS = {
   FILIAIS_NEY: { texto: 'Filiais ou Ney', pendencia: false },
   PAGO: { texto: 'Pago', pendencia: false },
   SEM_NOTA: { texto: 'Finalizado, mas não foi emitida nota fiscal', pendencia: true },
+  BOLETO_VENCIDO: { texto: 'Boleto emitido e enviado, vencido e não pago', pendencia: true },
   BOLETO: { texto: 'Boleto emitido e enviado', pendencia: false },
   ROTA_CONFERENCIA: {
     texto: 'Pedido finalizado, com fiscal, e é de rota - Aguardando conferência de rota', pendencia: true,
@@ -78,48 +91,20 @@ const lista = (codigos) => codigos.map((c) => `'${c}'`).join(', '); // códigos 
 
 // Monta #FU: a linha da planilha de cada pedido. Roda logo depois da montarBase (usa #P, #NF, #CUPS e #BASE).
 const MONTAR_FOLLOWUP = `
-  IF OBJECT_ID('tempdb..#TT') IS NOT NULL DROP TABLE #TT;
-  IF OBJECT_ID('tempdb..#TS') IS NOT NULL DROP TABLE #TS;
   IF OBJECT_ID('tempdb..#FU') IS NOT NULL DROP TABLE #FU;
   IF OBJECT_ID('tempdb..#CP') IS NOT NULL DROP TABLE #CP;
 
-  -- 1. Títulos dos pedidos: pelo nº do pedido ou pela nota (válida) do pedido
-  SELECT X.pedido, X.TITULO_RECEBER
-  INTO #TT
-  FROM (
-    SELECT T.PEDIDO_PREVENDA AS pedido, T.TITULO_RECEBER
-    FROM TITULOS_RECEBER T WITH (NOLOCK)
-    JOIN #P PP ON PP.PEDIDO_PREVENDA = T.PEDIDO_PREVENDA
-    UNION
-    SELECT NF.pedido, T.TITULO_RECEBER
-    FROM #NF NF
-    JOIN TITULOS_RECEBER T WITH (NOLOCK)
-      ON T.TAB_MASTER_ORIGEM = ${TAB_NOTA_FISCAL} AND T.REG_MASTER_ORIGEM = NF.NF_FATURAMENTO
-  ) X;
+  -- 1. Títulos e saldo de cada pedido pela regra ÚNICA do painel (titulos-pedidos.js): monta a #TPS
+  --    (uma linha por pedido: titulos, pendente, boletos_abertos... só títulos do cliente, sem cartão)
+  ${TITULOS_DOS_PEDIDOS}
 
-  -- 2. Saldo dos títulos de cada pedido e se tem boleto (modalidade 1) em aberto
-  SELECT TT.pedido,
-         COUNT(*)                                                                    AS titulos,
-         SUM(ISNULL(S.pendente, T.VALOR))                                            AS saldo,
-         SUM(CASE WHEN T.MODALIDADE = 1 AND ISNULL(S.pendente, T.VALOR) > 0.009 THEN 1 ELSE 0 END)
-                                                                                     AS boletos_abertos
-  INTO #TS
-  FROM #TT TT
-  JOIN TITULOS_RECEBER T WITH (NOLOCK) ON T.TITULO_RECEBER = TT.TITULO_RECEBER
-  OUTER APPLY (
-    SELECT SUM(ISNULL(TX.CREDITO, 0)) - SUM(ISNULL(TX.DEBITO, 0)) AS pendente
-    FROM TITULOS_RECEBER_TRANSACOES TX WITH (NOLOCK)
-    WHERE TX.TITULO_RECEBER = TT.TITULO_RECEBER
-  ) S
-  GROUP BY TT.pedido;
-  CREATE CLUSTERED INDEX IX_TS ON #TS (pedido);
-
-  -- 3. A linha de cada pedido (F) e o status dela, na ordem das regras do comentário do topo
+  -- 2. A linha de cada pedido (F) e o status dela, na ordem das regras do comentário do topo
   SELECT F.*,
     CASE
       WHEN F.status_pedido IN ('Orçamento', 'Pendente Aprovação')           THEN 'ORCAMENTO'
       WHEN F.etapa = 'CANCELADO'                                            THEN 'CANCELADO'
-      WHEN F.cupom IS NULL AND F.cupom_cancelado IS NOT NULL                THEN 'CUPOM_CANCELADO'
+      WHEN F.cupom IS NULL AND F.nota IS NULL AND F.cupom_cancelado IS NOT NULL
+                                                                            THEN 'CUPOM_CANCELADO'
       WHEN F.nota IS NULL AND F.nota_cancelada IS NOT NULL                  THEN 'NOTA_CANCELADA'
       WHEN F.etapa IN ('ORCAMENTO', 'APROVACAO')                            THEN 'ORCAMENTO'
       WHEN F.bonificacao = 1                                                THEN 'BONIFICACAO'
@@ -127,6 +112,7 @@ const MONTAR_FOLLOWUP = `
       WHEN F.cod_cliente IN (${CLIENTES_FILIAIS_NEY.join(', ')})            THEN 'FILIAIS_NEY'
       WHEN F.saldo <= 0.009 AND (F.nota IS NOT NULL OR F.cupom IS NOT NULL) THEN 'PAGO'
       WHEN F.saldo <= 0.009                                                 THEN 'SEM_NOTA'
+      WHEN F.boletos_abertos > 0 AND F.boleto_vence < CAST(GETDATE() AS date) THEN 'BOLETO_VENCIDO'
       WHEN F.boletos_abertos > 0                                            THEN 'BOLETO'
       WHEN F.cod_entrega = ${ENTREGA_ROTA} AND F.despacho IS NOT NULL       THEN 'ROTA_CONFERENCIA'
       WHEN F.cod_entrega = ${ENTREGA_ROTA}                                  THEN 'ROTA_FORA_CONTROLE'
@@ -145,10 +131,11 @@ const MONTAR_FOLLOWUP = `
         ISNULL(CF.freezer, 0)                             AS freezer,
         ISNULL(TS.titulos, 0)                             AS titulos,
         ISNULL(TS.boletos_abertos, 0)                     AS boletos_abertos,
-        ISNULL(TS.saldo, 0)                               AS saldo
+        TS.boleto_vence                                   AS boleto_vence,
+        ISNULL(TS.pendente, 0)                            AS saldo
     FROM #BASE B
     JOIN PEDIDOS_PREVENDAS PP WITH (NOLOCK) ON PP.PEDIDO_PREVENDA = B.pedido
-    LEFT JOIN #TS TS ON TS.pedido = B.pedido
+    LEFT JOIN #TPS TS ON TS.pedido = B.pedido
     -- Cupom cancelado (o válido já vem da #BASE)
     OUTER APPLY (
       SELECT TOP 1 CS.ECF_CUPOM
@@ -178,7 +165,7 @@ const MONTAR_FOLLOWUP = `
     ) CF
   ) F;
 
-  -- 4. Cliente prazo: uma vez por cliente (não por pedido)
+  -- 3. Cliente prazo: uma vez por cliente (não por pedido)
   SELECT X.cod_cliente AS cliente_cod,
          CASE WHEN EXISTS (
                 SELECT 1 FROM TITULOS_RECEBER T WITH (NOLOCK)
@@ -220,7 +207,10 @@ function criarRequest(pool, filtros) {
     .input('entrega', sql.Int, filtros.entrega ?? null);
 }
 
-// Resumo por status (quantidade, valor e saldo) e a lista de pedidos.
+// Resumo por status (quantidade, valor e saldo), a lista de pedidos e o status de TODOS os pedidos
+// do período ("todos": pedido, status e saldo, sem busca nem filtro da lista). Esse último é o que o
+// histórico de status compara com o Neon: assim um pedido que deixou de ser pendência (e por isso
+// some da lista padrão) também tem a mudança registrada.
 // "limite" protege a tela; o Excel pede um limite maior.
 async function painel(filtros, limite = 5000) {
   const pool = await getPool();
@@ -235,14 +225,17 @@ async function painel(filtros, limite = 5000) {
 
     SELECT TOP (${Number(limite)})
       pedido, empresa, dia, cod_cliente, cliente, cod_vendedor, vendedor, cod_entrega, frete,
-      valor, saldo, nota, cupom, cupom_cancelado, despacho, titulos, boletos_abertos, devolvido,
+      valor, saldo, nota, cupom, cupom_cancelado, despacho, titulos, boletos_abertos,
+      CONVERT(varchar(10), boleto_vence, 23) AS boleto_vence, devolvido,
       etapa, status, CP.cliente_prazo
     FROM #FU
     LEFT JOIN #CP CP ON CP.cliente_cod = #FU.cod_cliente
     ${ONDE_BUSCA} ${filtroLista(filtros)}
     ORDER BY dia_hora DESC, pedido DESC;
+
+    SELECT pedido, status, saldo FROM #FU;
   `);
-  return { porStatus: recordsets[0], lista: recordsets[1] };
+  return { porStatus: recordsets[0], lista: recordsets[1], todos: recordsets[2] };
 }
 
 module.exports = {
