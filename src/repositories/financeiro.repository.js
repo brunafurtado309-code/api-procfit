@@ -20,6 +20,8 @@
 //   11 = PIX, 4 = dinheiro, 0 = carteira (cadastro em MODALIDADES_TITULOS).
 
 const { sql, getPool } = require('../config/db');
+// Títulos e saldo de cada pedido: regra única do painel (a mesma do Faturamento e do Follow-up)
+const { TITULOS_DOS_PEDIDOS } = require('./titulos-pedidos');
 
 const TAB_NOTA_FISCAL = 753289; // TAB_MASTER_ORIGEM da NF_FATURAMENTO
 
@@ -829,8 +831,9 @@ async function baixasPorMes(filtros) {
 //   - sem cancelamento (CANCELAMENTOS_PEDIDOS_PREVENDAS);
 //   - sem cupom válido no caixa (PDV_PREVENDAS.PEDIDO_INTERNET -> PDV_VENDAS, STATUS 'C' não conta);
 //   - sem título, ou com título ainda com saldo.
-// O título se liga ao pedido por TITULOS_RECEBER.PEDIDO_PREVENDA ou pela nota do pedido
-// (NF_FATURAMENTO.PEDIDO_CLIENTE). Só os pedidos dos últimos DIAS_PEDIDOS_PENDENTES dias.
+// Os títulos do pedido seguem a regra única do painel (titulos-pedidos.js, dez/2026): pelo pedido,
+// pela nota, renegociados e do acerto de despacho; cartão à parte. Só os pedidos dos últimos
+// DIAS_PEDIDOS_PENDENTES dias.
 const DIAS_PEDIDOS_PENDENTES = 90;
 
 async function pedidosPendentes(filtros) {
@@ -842,7 +845,6 @@ async function pedidosPendentes(filtros) {
     .query(`
       SET NOCOUNT ON;
       IF OBJECT_ID('tempdb..#PP') IS NOT NULL DROP TABLE #PP;
-      IF OBJECT_ID('tempdb..#PT') IS NOT NULL DROP TABLE #PT;
       DECLARE @desde date = DATEADD(day, -@dias, CAST(GETDATE() AS date));
 
       -- 1. Pedidos processados, sem cancelamento e sem cupom válido no caixa
@@ -863,44 +865,58 @@ async function pedidosPendentes(filtros) {
       OPTION (RECOMPILE);
       CREATE CLUSTERED INDEX IX_PP ON #PP (PEDIDO_PREVENDA);
 
-      -- 2. Títulos desses pedidos (pelo pedido ou pela nota do pedido), com o saldo de cada um
-      SELECT X.pedido, COUNT(*) AS titulos,
-             SUM(ISNULL(S.PENDENTE, 0)) AS saldo
-      INTO #PT
-      FROM (
-        SELECT T.PEDIDO_PREVENDA AS pedido, T.TITULO_RECEBER
-        FROM TITULOS_RECEBER T WITH (NOLOCK)
-        JOIN #PP PP ON PP.PEDIDO_PREVENDA = T.PEDIDO_PREVENDA
-        UNION
-        SELECT PP.PEDIDO_PREVENDA, T.TITULO_RECEBER
-        FROM NF_FATURAMENTO N WITH (NOLOCK)
-        JOIN #PP PP ON PP.PEDIDO_PREVENDA = TRY_CAST(LTRIM(RTRIM(N.PEDIDO_CLIENTE)) AS numeric(18, 0))
-        JOIN TITULOS_RECEBER T WITH (NOLOCK)
-          ON T.TAB_MASTER_ORIGEM = ${TAB_NOTA_FISCAL} AND T.REG_MASTER_ORIGEM = N.NF_FATURAMENTO
-        WHERE N.MOVIMENTO >= @desde
-      ) X
-      OUTER APPLY (
-        SELECT SUM(ISNULL(TX.CREDITO, 0)) - SUM(ISNULL(TX.DEBITO, 0)) AS PENDENTE
-        FROM TITULOS_RECEBER_TRANSACOES TX WITH (NOLOCK)
-        WHERE TX.TITULO_RECEBER = X.TITULO_RECEBER
-      ) S
-      GROUP BY X.pedido;
+      -- 2. Títulos desses pedidos pela regra ÚNICA do painel (titulos-pedidos.js), a mesma do
+      --    Faturamento e do Follow-up: pelo pedido, pela nota, renegociados e do acerto de despacho;
+      --    título de cartão fica à parte (não é dívida do cliente).
+      IF OBJECT_ID('tempdb..#P') IS NOT NULL DROP TABLE #P;
+      IF OBJECT_ID('tempdb..#NF') IS NOT NULL DROP TABLE #NF;
+      SELECT PP.PEDIDO_PREVENDA, P.CLIENTE
+      INTO #P
+      FROM #PP PP
+      JOIN PEDIDOS_PREVENDAS P WITH (NOLOCK) ON P.PEDIDO_PREVENDA = PP.PEDIDO_PREVENDA;
+      CREATE CLUSTERED INDEX IX_P ON #P (PEDIDO_PREVENDA);
 
-      -- 3. Resumo: sem título (entra no total pelo valor cheio) e com título em aberto
-      --    (já está no total pelo saldo). "Valor no Follow-up" = valor cheio de todos.
+      -- Notas válidas desses pedidos (mesma ligação da montarBase: PEDIDO_VENDA ou PEDIDO_CLIENTE;
+      -- nota cancelada na SEFAZ não conta)
+      SELECT DISTINCT X.pedido, X.NF_FATURAMENTO, X.NF_NUMERO
+      INTO #NF
+      FROM (
+        SELECT N.PEDIDO_VENDA AS pedido, N.NF_FATURAMENTO, N.NF_NUMERO
+        FROM NF_FATURAMENTO N WITH (NOLOCK)
+        JOIN #P PP ON PP.PEDIDO_PREVENDA = N.PEDIDO_VENDA
+        UNION
+        SELECT TRY_CAST(LTRIM(RTRIM(N.PEDIDO_CLIENTE)) AS numeric(18, 0)), N.NF_FATURAMENTO, N.NF_NUMERO
+        FROM NF_FATURAMENTO N WITH (NOLOCK)
+        JOIN #P PP ON PP.PEDIDO_PREVENDA = TRY_CAST(LTRIM(RTRIM(N.PEDIDO_CLIENTE)) AS numeric(18, 0))
+        WHERE N.MOVIMENTO >= @desde AND N.PEDIDO_CLIENTE IS NOT NULL
+      ) X
+      WHERE NOT EXISTS (SELECT 1 FROM CANCELAMENTOS_NOTAS_FISCAIS NC WITH (NOLOCK)
+                        WHERE NC.TIPO = 1 AND NC.CHAVE = X.NF_FATURAMENTO AND NC.PROTOCOLO IS NOT NULL);
+
+      ${TITULOS_DOS_PEDIDOS}
+
+      -- 3. Resumo: sem título (entra no total pelo valor cheio) e com título do cliente em aberto
+      --    (já está no total pelo saldo). Pago no cartão (só título de adquirente) não é pendente.
+      --    "Valor no Follow-up" = valor cheio de todos.
       SELECT
-        SUM(CASE WHEN PT.pedido IS NULL THEN 1 ELSE 0 END)                         AS sem_titulo,
-        ISNULL(SUM(CASE WHEN PT.pedido IS NULL THEN PP.valor ELSE 0 END), 0)       AS valor_sem_titulo,
-        SUM(CASE WHEN PT.pedido IS NULL AND PP.DATA_HORA < DATEADD(day, -7, GETDATE()) THEN 1 ELSE 0 END)
-                                                                                   AS sem_titulo_parados,
-        SUM(CASE WHEN PT.saldo > 0.009 THEN 1 ELSE 0 END)                          AS com_titulo,
-        ISNULL(SUM(CASE WHEN PT.saldo > 0.009 THEN PT.saldo ELSE 0 END), 0)        AS saldo_com_titulo,
-        SUM(CASE WHEN PT.pedido IS NULL OR PT.saldo > 0.009 THEN 1 ELSE 0 END)     AS pendentes,
-        ISNULL(SUM(CASE WHEN PT.pedido IS NULL OR PT.saldo > 0.009 THEN PP.valor ELSE 0 END), 0)
+        SUM(CASE WHEN ISNULL(T.titulos, 0) = 0 AND ISNULL(T.titulos_cartao, 0) = 0 THEN 1 ELSE 0 END)
+                                                                                   AS sem_titulo,
+        ISNULL(SUM(CASE WHEN ISNULL(T.titulos, 0) = 0 AND ISNULL(T.titulos_cartao, 0) = 0
+                        THEN PP.valor ELSE 0 END), 0)                              AS valor_sem_titulo,
+        SUM(CASE WHEN ISNULL(T.titulos, 0) = 0 AND ISNULL(T.titulos_cartao, 0) = 0
+                  AND PP.DATA_HORA < DATEADD(day, -7, GETDATE()) THEN 1 ELSE 0 END) AS sem_titulo_parados,
+        SUM(CASE WHEN ISNULL(T.titulos, 0) > 0 AND T.pendente > 0.009 THEN 1 ELSE 0 END)
+                                                                                   AS com_titulo,
+        ISNULL(SUM(CASE WHEN ISNULL(T.titulos, 0) > 0 AND T.pendente > 0.009 THEN T.pendente ELSE 0 END), 0)
+                                                                                   AS saldo_com_titulo,
+        SUM(CASE WHEN (ISNULL(T.titulos, 0) = 0 AND ISNULL(T.titulos_cartao, 0) = 0)
+                   OR (ISNULL(T.titulos, 0) > 0 AND T.pendente > 0.009) THEN 1 ELSE 0 END) AS pendentes,
+        ISNULL(SUM(CASE WHEN (ISNULL(T.titulos, 0) = 0 AND ISNULL(T.titulos_cartao, 0) = 0)
+                         OR (ISNULL(T.titulos, 0) > 0 AND T.pendente > 0.009) THEN PP.valor ELSE 0 END), 0)
                                                                                    AS valor_follow_up,
         @dias                                                                      AS dias
       FROM #PP PP
-      LEFT JOIN #PT PT ON PT.pedido = PP.PEDIDO_PREVENDA;
+      LEFT JOIN #TPS T ON T.pedido = PP.PEDIDO_PREVENDA;
     `);
   return recordset[0];
 }
