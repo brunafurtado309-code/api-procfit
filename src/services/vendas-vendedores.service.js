@@ -1,3 +1,4 @@
+
 // Vendas > Vendedores: junta, por vendedor, o faturado em nota (mesma conta da sub-tela
 // Faturamento > Faturados por vendedor) com orçamentos, cancelados, devoluções canceladas e
 // notas duplicadas (vendas-vendedores.repository.js).

@@ -22,6 +22,13 @@
   </header>
 
   <main class="conteudo">
+    <!-- As abas ficam no menu da esquerda (modulos.js); aqui só ficam os botões que o menu aperta.
+         "Já vendidos na loja" só aparece para quem tem a permissão precos_historico. -->
+    <nav class="abas" id="abas" aria-label="Partes da tabela de preços">
+      <button class="aba aba--ativa" type="button" data-aba="todos" aria-pressed="true">Todos os produtos</button>
+      <button class="aba" type="button" data-aba="vendidos" aria-pressed="false" hidden>Já vendidos na loja</button>
+    </nav>
+
     <section class="barra-filtros" aria-label="Pesquisa">
       <div class="barra-filtros__linha">
         <form id="form-pesquisa" class="pesquisa" role="search">
@@ -33,7 +40,7 @@
           <button id="limpar-pesquisa" type="button" class="botao-secundario" hidden>Limpar</button>
         </form>
         <div class="barra-filtros__acoes">
-          <button id="atualizar" type="button" class="botao-secundario">Atualizar preços</button>
+          <button id="atualizar" type="button" class="botao-secundario">Atualizar</button>
           <button id="baixar-excel" type="button" class="botao-secundario">Baixar Excel</button>
         </div>
       </div>
@@ -42,20 +49,29 @@
 
     <section class="bloco" id="painel" hidden>
       <h2 id="titulo-lista">Produtos</h2>
-      <p class="bloco__descricao">Preço de venda no varejo, como está cadastrado agora no PROCFIT.</p>
+      <p class="bloco__descricao" id="descricao-lista"></p>
       <div class="tabela-rolagem">
         <table class="tabela" id="tabela-precos">
-          <thead>
-            <tr>
-              <th scope="col" class="esquerda">Código</th>
-              <th scope="col" class="esquerda">Produto</th>
-              <th scope="col">Valor varejo</th>
-            </tr>
-          </thead>
+          <thead><tr></tr></thead>
           <tbody></tbody>
         </table>
       </div>
     </section>
   </main>
+
+  <!-- Histórico do produto (aba "Já vendidos na loja") -->
+  <dialog id="ficha" class="detalhe" aria-labelledby="ficha-titulo">
+    <header class="detalhe__topo">
+      <div>
+        <h2 id="ficha-titulo">Produto</h2>
+        <p id="ficha-resumo" class="detalhe__resumo"></p>
+      </div>
+      <div class="detalhe__acoes">
+        <button id="ficha-fechar" type="button" class="botao-secundario">Fechar</button>
+      </div>
+    </header>
+    <p id="ficha-status" class="status" role="status" aria-live="polite"></p>
+    <div class="detalhe__corpo" id="ficha-corpo"></div>
+  </dialog>
 </body>
 </html>
