@@ -16,7 +16,7 @@
     financeiro_despachos: 'Financeiro: acerto de despachos', faturamento: 'Faturamento: pedidos',
     faturamento_vendedores: 'Faturamento: faturados por vendedor', logistica: 'Logística', precificacao: 'Precificação',
     precificacao_edita: 'Precificação: edita preço',
-    precos: 'Tabela de preços', movimentos: 'Entradas e saídas', admin: 'Administrativo',
+    precos: 'Tabela de preços', precos_historico: 'Tabela de preços: atacado e histórico', movimentos: 'Entradas e saídas', admin: 'Administrativo',
   };
   const NOMES_STATUS = { pendente: 'Aguardando', aprovado: 'Liberado', bloqueado: 'Bloqueado' };
 
@@ -157,7 +157,7 @@
   async function carregar() {
     try {
       const { setores, usuarios } = await chamar('/usuarios');
-      const ordem = ['vendas', 'financeiro', 'financeiro_receber', 'financeiro_pagar', 'financeiro_despachos', 'faturamento', 'faturamento_vendedores', 'logistica', 'precificacao', 'precificacao_edita', 'precos', 'movimentos', 'admin'].filter((s) => setores.includes(s));
+      const ordem = ['vendas', 'financeiro', 'financeiro_receber', 'financeiro_pagar', 'financeiro_despachos', 'faturamento', 'faturamento_vendedores', 'logistica', 'precificacao', 'precificacao_edita', 'precos', 'precos_historico', 'movimentos', 'admin'].filter((s) => setores.includes(s));
       const linhas = $('linhas');
       linhas.replaceChildren();
 

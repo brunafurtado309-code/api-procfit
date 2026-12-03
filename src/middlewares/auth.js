@@ -8,7 +8,9 @@ const crypto = require('crypto');
 // faturamento_vendedores: a sub-tela "Faturados por vendedor" do Faturamento, liberada à parte
 // financeiro_receber / financeiro_pagar / financeiro_despachos (dez/2026): partes do Financeiro
 //   liberadas à parte. "financeiro" continua sendo o Financeiro inteiro (inclui as três).
-const SETORES = ['vendas', 'financeiro', 'financeiro_receber', 'financeiro_pagar', 'financeiro_despachos', 'admin', 'faturamento', 'faturamento_vendedores', 'logistica', 'precificacao', 'precificacao_edita', 'precos', 'movimentos'];
+// precos_historico (dez/2026): na Tabela de preços, o preço de atacado, a aba "Já vendidos na loja" e o
+//   histórico de cada produto. Quem tem só "precos" continua vendo só código, produto e varejo.
+const SETORES = ['vendas', 'financeiro', 'financeiro_receber', 'financeiro_pagar', 'financeiro_despachos', 'admin', 'faturamento', 'faturamento_vendedores', 'logistica', 'precificacao', 'precificacao_edita', 'precos', 'precos_historico', 'movimentos'];
 const PREFIXO_SESSAO = 'sess_';
 const COOKIE_SESSAO = 'painel_sessao';
 

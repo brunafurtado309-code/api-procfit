@@ -54,7 +54,7 @@ const modulos = (() => {
     precificacao: { titulo: 'Precificação', pagina: 'precificacao.html',
       descricao: 'Margem, custo real com bonificação, preço sugerido, picos e quedas e as decisões de preço.' },
     precos: { titulo: 'Tabela de preços', pagina: 'precos.html',
-      descricao: 'Produto, código e preço de venda de varejo, sempre atualizado pelo sistema.' },
+      descricao: 'Produto, código e preço de venda (varejo e atacado), os já vendidos na loja e o histórico de cada um.' },
     movimentos: { titulo: 'Entradas e saídas', pagina: 'movimentos.html',
       descricao: 'Entradas e saídas de cada produto e as notas de entrada, só com as quantidades.' },
     admin: { titulo: 'Administrativo', pagina: 'admin.html',
@@ -117,6 +117,11 @@ const modulos = (() => {
       // Nov/2026: estoque de cada produto por empresa ou da rede toda (visão de compras)
       { titulo: 'Estoque por empresa', pagina: 'logistica-estoque.html' },
     ],
+    // Dez/2026: "Já vendidos na loja" (com o histórico de cada produto) tem permissão própria
+    precos: [
+      { titulo: 'Todos os produtos', pagina: 'precos.html#todos', aba: 'todos' },
+      { titulo: 'Já vendidos na loja', pagina: 'precos.html#vendidos', aba: 'vendidos', setor: 'precos_historico' },
+    ],
     movimentos: [
       { titulo: 'Notas de entrada', pagina: 'movimentos.html#notas', aba: 'notas' },
       { titulo: 'Por produto', pagina: 'movimentos.html#produtos', aba: 'produtos' },
@@ -168,6 +173,7 @@ const modulos = (() => {
     'nav.abas[aria-label="Visões de entradas e saídas"]',
     'nav.abas[aria-label="Partes do contas a pagar"]', // pagar.html: contas a pagar x caixa por pessoa
     'nav.abas[aria-label="Partes das vendas"]', // vendas
+    'nav.abas[aria-label="Partes da tabela de preços"]', // precos.html
   ].join(', ');
   const PASTAS = 'menu-pastas-abertas';
   const RECOLHIDO = 'menu-lateral-recolhido';
