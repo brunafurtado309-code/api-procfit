@@ -142,6 +142,8 @@ const servidor = app.listen(PORT, () => {
   lojasRepo.lojas()
     .then((lista) => { lojasGuardadas = { em: Date.now(), lista }; })
     .catch(() => {});
+  // Follow-up "desde o início" sempre calculado por trás (followup.service.js)
+  require('./services/followup.service').manterAtualizado();
 });
 
 // Porta ocupada: explica o que fazer em vez de mostrar só o erro técnico

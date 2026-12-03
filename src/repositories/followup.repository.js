@@ -190,7 +190,11 @@ const MONTAR_FOLLOWUP = `
 //   mais velho que isso      espera o banco (como antes)
 //   botão "Atualizar"        espera o banco, sempre (dado de agora)
 // Dá para mudar sem mexer no código: FOLLOWUP_FRESCO_MS e FOLLOWUP_VELHO_MS no .env / no Render.
-const FRESCO_MS = Number(process.env.FOLLOWUP_FRESCO_MS) || 2 * 60 * 1000;
+// Dez/2026: com a atualização automática ligada (FOLLOWUP_AUTO_MIN, followup.service.js), o
+// guardado vale até a próxima rodada automática + 2 min, para a tela não disparar outro cálculo
+// no banco por cima do automático.
+const AUTO_MIN = Number(process.env.FOLLOWUP_AUTO_MIN ?? 10);
+const FRESCO_MS = Number(process.env.FOLLOWUP_FRESCO_MS) || (AUTO_MIN > 0 ? (AUTO_MIN + 2) : 2) * 60 * 1000;
 const VELHO_MS = Number(process.env.FOLLOWUP_VELHO_MS) || 30 * 60 * 1000;
 const MAXIMO_GUARDADOS = 6; // períodos diferentes guardados ao mesmo tempo (o mais antigo sai)
 
@@ -198,7 +202,7 @@ const guardados = new Map(); // "inicio|fim" -> { em, linhas } ou { calculando: 
 
 async function consultarBanco(filtros) {
   const pool = await getPool();
-  const { recordset } = await pool
+  const { recordsets } = await pool
     .request()
     .input('inicio', sql.VarChar(10), filtros.inicio ?? null)
     .input('fim', sql.VarChar(10), filtros.fim)
@@ -206,8 +210,11 @@ async function consultarBanco(filtros) {
     .input('vendedor', sql.Int, null)
     .input('empresa', sql.Int, null)
     .query(`
+      DECLARE @t0 datetime2 = SYSDATETIME();
       ${montarBase(PEDIDOS_DO_PERIODO)}
+      DECLARE @t1 datetime2 = SYSDATETIME();
       ${MONTAR_FOLLOWUP}
+      DECLARE @t2 datetime2 = SYSDATETIME();
 
       SELECT
         pedido, empresa, dia, cod_cliente, cliente, cod_vendedor, vendedor, cod_entrega, frete,
@@ -217,7 +224,17 @@ async function consultarBanco(filtros) {
       FROM #FU
       LEFT JOIN #CP CP ON CP.cliente_cod = #FU.cod_cliente
       ORDER BY dia_hora DESC, pedido DESC;
+
+      -- Tempo de cada parte (dez/2026): para saber onde otimizar
+      SELECT DATEDIFF(ms, @t0, @t1) AS base_ms, DATEDIFF(ms, @t1, @t2) AS titulos_ms,
+             (SELECT COUNT(*) FROM #P) AS pedidos;
     `);
+  const recordset = recordsets[0];
+  const [tempo] = recordsets[recordsets.length - 1] ?? [];
+  if (tempo) {
+    console.log(`Follow-up calculado no banco: ${tempo.pedidos} pedidos · base (pedido, nota, cupom, devolução) `
+      + `${tempo.base_ms} ms · títulos e status ${tempo.titulos_ms} ms`);
+  }
   return recordset;
 }
 

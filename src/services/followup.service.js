@@ -148,6 +148,39 @@ function registrarStatus(todos, usuario) {
   });
 }
 
+// ---------- Atualização automática (dez/2026, rapidez) ----------
+// A consulta "desde o início" leva uns 20 s no banco (todo o histórico de pedidos). Para ninguém
+// esperar, a API recalcula por trás a cada FOLLOWUP_AUTO_MIN minutos (padrão 10) e logo que liga.
+// Quem abre a tela recebe na hora o último cálculo; o botão "Atualizar" continua buscando o de agora.
+// FOLLOWUP_AUTO_MIN=0 nas variáveis desliga.
+// O dia é o do Brasil: o servidor roda em UTC, e a tela manda a data final no horário de Brasília
+// (tem que ser a mesma chave do resultado guardado).
+const hojeBrasil = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+
+function manterAtualizado() {
+  const minutos = Number(process.env.FOLLOWUP_AUTO_MIN ?? 10);
+  if (!(minutos > 0)) return;
+  let rodando = false;
+  const rodar = async () => {
+    if (rodando) return; // a rodada anterior ainda não terminou
+    rodando = true;
+    const inicio = Date.now();
+    try {
+      await repo.painel(montarFiltros({ fim: hojeBrasil(), pendencia: 'todos' }), {
+        atualizar: true,
+        aoCalcular: (todos) => registrarStatus(todos, 'Atualização automática'),
+      });
+      console.log(`Follow-up atualizado por trás em ${Math.round((Date.now() - inicio) / 1000)} s`);
+    } catch (err) {
+      console.error(`[${new Date().toLocaleString('pt-BR')}] Follow-up: atualização automática falhou:`, err.message);
+    } finally {
+      rodando = false;
+    }
+  };
+  setTimeout(rodar, 10 * 1000).unref(); // 10 s depois de ligar (dá tempo de conectar no banco)
+  setInterval(rodar, minutos * 60 * 1000).unref();
+}
+
 async function painel(query, usuario) {
   const filtros = montarFiltros(query);
   const atualizar = query.atualizar === '1'; // botão "Atualizar": dado de agora, direto do banco
@@ -297,4 +330,4 @@ async function historico(pedidoTexto) {
   return { pedido, historico: tudo };
 }
 
-module.exports = { painel, exportar, salvar, salvarLote, historico };
+module.exports = { manterAtualizado, painel, exportar, salvar, salvarLote, historico };
