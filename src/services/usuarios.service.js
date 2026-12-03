@@ -102,13 +102,39 @@ async function sair(token) {
   if (String(token || '').startsWith(PREFIXO_SESSAO)) {
     const pool = await db();
     await pool.query('DELETE FROM sessoes WHERE token_hash = $1', [resumoToken(token)]);
+    limparSessoesGuardadas();
   }
   return { ok: true };
 }
 
-// Usado pela verificacao de acesso: le as telas do usuario a cada pedido,
-// entao qualquer mudanca feita pelo admin vale na hora.
+// Sessoes ja conferidas ficam guardadas na memoria da API por 1 minuto (dez/2026, rapidez).
+// Antes, TODO clique ia ao banco do painel (Neon) conferir o login antes de buscar os dados.
+// Qualquer mudanca de acesso (liberar, bloquear, trocar senha, sair) limpa o guardado na hora,
+// entao a regra "mudanca feita pelo admin vale na hora" continua valendo.
+const SESSAO_GUARDADA_MS = 60 * 1000;
+const sessoesGuardadas = new Map(); // resumo do token -> { em, sessao }
+
+function limparSessoesGuardadas() {
+  sessoesGuardadas.clear();
+}
+
 async function sessaoPorToken(token) {
+  const chave = resumoToken(token);
+  const guardada = sessoesGuardadas.get(chave);
+  if (guardada && Date.now() - guardada.em < SESSAO_GUARDADA_MS) return guardada.sessao;
+
+  const sessao = await sessaoDoBanco(token);
+  if (sessao) {
+    sessoesGuardadas.set(chave, { em: Date.now(), sessao });
+    if (sessoesGuardadas.size > 500) sessoesGuardadas.delete(sessoesGuardadas.keys().next().value);
+  } else {
+    sessoesGuardadas.delete(chave);
+  }
+  return sessao;
+}
+
+// Le as telas do usuario no banco do painel
+async function sessaoDoBanco(token) {
   const pool = await db();
   const { rows } = await pool.query(
     `SELECT u.nome, u.email, u.status, u.setores, u.troca_senha
@@ -164,6 +190,7 @@ async function atualizar(id, { status, setores }) {
   if (rows[0].status !== 'aprovado') {
     await pool.query('DELETE FROM sessoes WHERE usuario_id = $1', [id]);
   }
+  limparSessoesGuardadas(); // telas novas ou bloqueio valem no proximo clique
   return rows[0];
 }
 
@@ -204,6 +231,7 @@ async function trocarSenha(token, { senhaAtual, senhaNova }) {
     [usuario.id, await gerarHash(senhaNova)]
   );
   await pool.query('DELETE FROM sessoes WHERE usuario_id = $1 AND token_hash <> $2', [usuario.id, resumoToken(token)]);
+  limparSessoesGuardadas();
   return { ok: true, mensagem: 'Senha trocada!' };
 }
 
@@ -234,6 +262,7 @@ async function redefinirSenha(id) {
   );
   if (!rows[0]) throw erro(404, 'Usuário não encontrado.');
   await pool.query('DELETE FROM sessoes WHERE usuario_id = $1', [id]);
+  limparSessoesGuardadas();
   return { ...rows[0], senhaProvisoria: provisoria };
 }
 
@@ -256,6 +285,7 @@ async function recuperarPrincipal({ email, chave, senhaNova }) {
   );
   if (!rowCount) throw erro(404, 'A conta principal ainda não foi criada. Use "Criar conta".');
   await pool.query('DELETE FROM sessoes WHERE usuario_id = (SELECT id FROM usuarios WHERE email = $1)', [email]);
+  limparSessoesGuardadas();
   return { ok: true, mensagem: 'Senha da conta principal trocada! Já pode entrar.' };
 }
 

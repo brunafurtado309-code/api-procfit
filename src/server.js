@@ -6,7 +6,10 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const helmet = require('helmet');
-const { getPool } = require('./config/db');
+const compression = require('compression');
+const { getPool, aquecer } = require('./config/db');
+const { db: bancoDoPainel } = require('./config/usuariosDb');
+const { medirTempo } = require('./middlewares/desempenho');
 const { exigirChave, exigirMestra, exigirLoginNaPagina } = require('./middlewares/auth');
 const errorHandler = require('./middlewares/errorHandler');
 const vendasRoutes = require('./routes/vendas.routes');
@@ -31,6 +34,10 @@ const usuariosRoutes = require('./routes/usuarios.routes'); // NOVO: liberacao d
 const lojasRepo = require('./repositories/lojas.repository'); // seletor de loja do painel
 
 const app = express();
+// Dez/2026 (rapidez): mede o tempo de cada pedido (log [LENTO] e cabeçalho Server-Timing) e
+// comprime as respostas (as telas e os JSON grandes chegam 3 a 5 vezes menores).
+app.use(medirTempo);
+app.use(compression());
 app.use(exigirLoginNaPagina); // NOVO: sem login, as telas do painel vao para o login
 
 // Versão do painel: muda sempre que algum arquivo de src/public muda.
@@ -111,7 +118,8 @@ app.use('/usuarios', exigirMestra(), usuariosRoutes); // NOVO: so a chave mestra
 
 // NOVO: biblioteca que lê Excel no navegador, servida pela própria API
 // (o helmet bloqueia scripts vindos da internet, então ela precisa sair daqui)
-app.use('/painel/vendor', express.static(path.join(__dirname, '..', 'node_modules', 'xlsx', 'dist')));
+// A biblioteca não muda entre versões do painel: o navegador guarda por 7 dias
+app.use('/painel/vendor', express.static(path.join(__dirname, '..', 'node_modules', 'xlsx', 'dist'), { maxAge: '7d' }));
 
 // Painel visual (arquivos da pasta src/public)
 app.use('/painel', express.static(path.join(__dirname, 'public')));
@@ -123,7 +131,18 @@ app.use((req, res) => res.status(404).json({ erro: 'Rota não encontrada' }));
 app.use(errorHandler);
 
 const PORT = process.env.PORT || 3000;
-const servidor = app.listen(PORT, () => console.log(`API rodando na porta ${PORT}`));
+const servidor = app.listen(PORT, () => {
+  console.log(`API rodando na porta ${PORT}`);
+  // Dez/2026 (rapidez): já conecta nos dois bancos e busca as lojas ao ligar, para a primeira
+  // pessoa que abrir o painel não esperar por isso. Falhar aqui não derruba a API.
+  aquecer();
+  bancoDoPainel()
+    .then(() => console.log('Banco do painel (usuários) conectado'))
+    .catch((err) => console.error('Banco do painel não conectou ao ligar:', err.message));
+  lojasRepo.lojas()
+    .then((lista) => { lojasGuardadas = { em: Date.now(), lista }; })
+    .catch(() => {});
+});
 
 // Porta ocupada: explica o que fazer em vez de mostrar só o erro técnico
 servidor.on('error', (err) => {

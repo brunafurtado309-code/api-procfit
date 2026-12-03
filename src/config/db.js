@@ -19,10 +19,13 @@ const config = {
     trustServerCertificate: true,
     useUTC: false, // datas do banco já estão no horário do Brasil
   },
+  // Dez/2026 (rapidez): antes era min 0 e 30 s parado → toda conexão fechava e o próximo clique
+  // tinha que abrir outra com o banco na nuvem (1 a 3 s de espera). Agora ficam sempre DUAS
+  // conexões abertas, e as extras só fecham depois de 10 minutos paradas.
   pool: {
-    max: 10,
-    min: 0,
-    idleTimeoutMillis: 30000,
+    max: Number(process.env.DB_POOL_MAX) || 10,
+    min: Number(process.env.DB_POOL_MIN) || 2,
+    idleTimeoutMillis: Number(process.env.DB_POOL_IDLE_MS) || 10 * 60 * 1000,
   },
 };
 
@@ -58,4 +61,17 @@ async function getPool() {
   return conectando;
 }
 
-module.exports = { sql, getPool };
+// Abre as conexões assim que a API liga, para o primeiro usuário não pagar essa espera.
+// Se o banco estiver fora nessa hora, só registra: o primeiro pedido tenta de novo.
+async function aquecer() {
+  const inicio = Date.now();
+  try {
+    const p = await getPool();
+    await p.request().query('SELECT 1 AS ok');
+    console.log(`Banco do PROCFIT conectado em ${Date.now() - inicio} ms`);
+  } catch (err) {
+    console.error('Banco do PROCFIT não conectou ao ligar (o primeiro pedido tenta de novo):', err.message);
+  }
+}
+
+module.exports = { sql, getPool, aquecer };
