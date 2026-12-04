@@ -185,8 +185,16 @@
     { chave: 'valor', tipo: null },
     { chave: 'saldo', tipo: 'opcoes', opcoes: [['com', 'Com saldo'], ['sem', 'Sem saldo']],
       teste: (l, v) => (n(l.saldo) > 0.009) === (v === 'com') },
-    { chave: 'boleto_vence', tipo: 'opcoes', opcoes: [['vencido', 'Vencido'], ['avencer', 'A vencer'], ['sem', 'Sem boleto']],
+    // Vencido / A vencer / Sem boleto e, embaixo, cada data de vencimento que aparece na lista
+    // (dez/2026: escolher um dia específico). As datas valem "d:AAAA-MM-DD".
+    { chave: 'boleto_vence', tipo: 'opcoes',
+      opcoes: () => [
+        ['vencido', 'Vencido'], ['avencer', 'A vencer'], ['sem', 'Sem boleto'],
+        ...[...new Set(dados.lista.map((l) => String(l.boleto_vence || '').slice(0, 10)).filter(Boolean))]
+          .sort().map((d) => [`d:${d}`, dataBR(d)]),
+      ],
       teste: (l, v) => {
+        if (v.startsWith('d:')) return String(l.boleto_vence || '').slice(0, 10) === v.slice(2);
         if (!l.boleto_vence) return v === 'sem';
         return boletoVencido(l) === (v === 'vencido');
       } },
@@ -241,7 +249,7 @@
       } else {
         campo = criar('select');
         campo.append(new Option('Todos', ''));
-        const opcoes = f.tipo === 'opcoes' ? f.opcoes
+        const opcoes = f.tipo === 'opcoes' ? (typeof f.opcoes === 'function' ? f.opcoes() : f.opcoes)
           : [...new Set(dados.lista.map((l) => f.valor(l)).filter(temValor))]
             .sort((a, b) => String(a).localeCompare(String(b), 'pt-BR', { numeric: true }))
             .map((v) => [v, v]);
