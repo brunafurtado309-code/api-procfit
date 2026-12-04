@@ -177,7 +177,8 @@
     { chave: 'vendedor', tipo: 'lista', valor: (l) => l.vendedor },
     { chave: 'pedido', tipo: 'texto', valor: (l) => String(l.pedido) },
     { chave: 'empresa', tipo: 'lista', valor: (l) => (temValor(l.empresa) ? String(l.empresa) : '') },
-    { chave: 'data', tipo: 'texto', valor: (l) => dataBR(l.dia) },
+    // "dia": a coluna é uma data e o filtro tem calendário (dez/2026)
+    { chave: 'data', tipo: null, dia: (l) => String(l.dia || '').slice(0, 10) },
     { chave: 'entrega', tipo: 'lista', valor: (l) => l.entrega },
     { chave: 'cliente', tipo: 'texto', valor: (l) => `${l.cod_cliente ?? ''} ${l.cliente ?? ''}` },
     { chave: 'frete', tipo: 'opcoes', opcoes: [['com', 'Com frete'], ['sem', 'Sem frete']],
@@ -186,16 +187,10 @@
     { chave: 'saldo', tipo: 'opcoes', opcoes: [['com', 'Com saldo'], ['sem', 'Sem saldo']],
       teste: (l, v) => (n(l.saldo) > 0.009) === (v === 'com') },
     { chave: 'pagamento', tipo: 'lista', valor: (l) => l.pagamento },
-    // Vencido / A vencer / Sem boleto e, embaixo, cada data de vencimento que aparece na lista
-    // (dez/2026: escolher um dia específico). As datas valem "d:AAAA-MM-DD".
-    { chave: 'boleto_vence', tipo: 'opcoes',
-      opcoes: () => [
-        ['vencido', 'Vencido'], ['avencer', 'A vencer'], ['sem', 'Sem boleto'],
-        ...[...new Set(dados.lista.map((l) => String(l.boleto_vence || '').slice(0, 10)).filter(Boolean))]
-          .sort().map((d) => [`d:${d}`, dataBR(d)]),
-      ],
+    // Vencido / A vencer / Sem boleto e, embaixo, o calendário para escolher o dia do vencimento
+    { chave: 'boleto_vence', tipo: 'opcoes', opcoes: [['vencido', 'Vencido'], ['avencer', 'A vencer'], ['sem', 'Sem boleto']],
+      dia: (l) => String(l.boleto_vence || '').slice(0, 10),
       teste: (l, v) => {
-        if (v.startsWith('d:')) return String(l.boleto_vence || '').slice(0, 10) === v.slice(2);
         if (!l.boleto_vence) return v === 'sem';
         return boletoVencido(l) === (v === 'vencido');
       } },
@@ -225,6 +220,8 @@
 
   function passaNosFiltros(l) {
     return FILTROS_COLUNA.every((f) => {
+      const dia = colunas[`${f.chave}:dia`];
+      if (f.dia && temValor(dia) && f.dia(l) !== dia) return false;
       const v = colunas[f.chave];
       if (!f.tipo || !temValor(v)) return true;
       if (f.teste) return f.teste(l, v);
@@ -236,19 +233,18 @@
 
   // Monta (ou remonta, a cada carga) a linha de filtros, mantendo o que já estava escolhido
   function montarFiltrosColuna() {
-    const linha = el('linha-filtros');
-    linha.replaceChildren(...FILTROS_COLUNA.map((f) => {
+    el('linha-filtros').replaceChildren(...FILTROS_COLUNA.map((f) => {
       const th = criar('th');
-      if (!f.tipo) return th;
-      let campo;
       if (f.tipo === 'texto') {
-        campo = criar('input');
+        const campo = criar('input');
         campo.type = 'search';
         campo.placeholder = 'contém…';
         campo.value = colunas[f.chave] ?? '';
         campo.addEventListener('input', () => { colunas[f.chave] = campo.value.trim(); pagina = 1; desenharLista(); });
-      } else {
-        campo = criar('select');
+        campo.setAttribute('aria-label', `Filtrar coluna ${f.chave}`);
+        th.append(campo);
+      } else if (f.tipo) {
+        const campo = criar('select');
         campo.append(new Option('Todos', ''));
         const opcoes = f.tipo === 'opcoes' ? (typeof f.opcoes === 'function' ? f.opcoes() : f.opcoes)
           : [...new Set(dados.lista.map((l) => f.valor(l)).filter(temValor))]
@@ -259,9 +255,19 @@
         if (opcoes.some(([valor]) => valor === colunas[f.chave])) campo.value = colunas[f.chave];
         else delete colunas[f.chave];
         campo.addEventListener('change', () => { colunas[f.chave] = campo.value; pagina = 1; desenharLista(); });
+        campo.setAttribute('aria-label', `Filtrar coluna ${f.chave}`);
+        th.append(campo);
       }
-      campo.setAttribute('aria-label', `Filtrar coluna ${f.chave}`);
-      th.append(campo);
+      // Coluna de data: calendário para escolher o dia (dez/2026). Vazio = todos os dias.
+      if (f.dia) {
+        const calendario = criar('input', 'filtro-dia');
+        calendario.type = 'date';
+        calendario.value = colunas[`${f.chave}:dia`] ?? '';
+        calendario.title = 'Escolher o dia (apague para ver todos)';
+        calendario.addEventListener('change', () => { colunas[`${f.chave}:dia`] = calendario.value; pagina = 1; desenharLista(); });
+        calendario.setAttribute('aria-label', `Filtrar coluna ${f.chave} por dia`);
+        th.append(calendario);
+      }
       return th;
     }));
   }
@@ -352,7 +358,7 @@
   }
 
   function desenharLista() {
-    const filtrando = FILTROS_COLUNA.some((f) => f.tipo && temValor(colunas[f.chave]));
+    const filtrando = Object.values(colunas).some(temValor);
     const lista = filtrando ? dados.lista.filter(passaNosFiltros) : dados.lista;
     listaVisivel = lista;
     el('limpar-colunas').hidden = !filtrando;
