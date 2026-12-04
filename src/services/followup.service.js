@@ -252,6 +252,8 @@ async function exportar(query, pedidos = null) {
       { titulo: 'VALOR FRETE', chave: 'frete', tipo: 'moeda', largura: 12, somar: true },
       { titulo: 'VALOR PEDIDO', chave: 'valor', tipo: 'moeda', largura: 14, somar: true },
       { titulo: 'SALDO DEVEDOR', chave: 'saldo', tipo: 'moeda', largura: 14, somar: true },
+      { titulo: 'PAGAMENTO', chave: 'pagamento', largura: 18 },
+      { titulo: 'VALOR RECEBIDO', chave: 'recebido', tipo: 'moeda', largura: 14, somar: true },
       { titulo: 'VENCIMENTO BOLETO', chave: 'boleto_vence', tipo: 'data', largura: 12 },
       { titulo: 'DIAS DE ATRASO', chave: 'dias_atraso', tipo: 'inteiro', largura: 10 },
       { titulo: 'N.º NFE', chave: 'nota', tipo: 'codigo', largura: 10 },

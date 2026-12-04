@@ -185,6 +185,7 @@
     { chave: 'valor', tipo: null },
     { chave: 'saldo', tipo: 'opcoes', opcoes: [['com', 'Com saldo'], ['sem', 'Sem saldo']],
       teste: (l, v) => (n(l.saldo) > 0.009) === (v === 'com') },
+    { chave: 'pagamento', tipo: 'lista', valor: (l) => l.pagamento },
     // Vencido / A vencer / Sem boleto e, embaixo, cada data de vencimento que aparece na lista
     // (dez/2026: escolher um dia específico). As datas valem "d:AAAA-MM-DD".
     { chave: 'boleto_vence', tipo: 'opcoes',
@@ -415,6 +416,7 @@
         celula(n(l.frete) ? moeda(l.frete) : '—'),
         celula(moeda(l.valor)),
         celula(n(l.saldo) > 0.009 ? moeda(l.saldo) : '—', n(l.saldo) > 0.009 ? 'negativo' : ''),
+        celula(l.pagamento || '—', ['Em aberto', 'Pago em parte'].includes(l.pagamento) ? 'esquerda negativo' : 'esquerda'),
         celula(l.boleto_vence ? dataBR(l.boleto_vence) : '—', boletoVencido(l) ? 'negativo' : ''),
         celula(n(l.dias_atraso) > 0 ? `${inteiro(l.dias_atraso)} ${n(l.dias_atraso) === 1 ? 'dia' : 'dias'}` : '—',
           n(l.dias_atraso) > 0 ? 'negativo' : ''),
@@ -430,7 +432,7 @@
     if (!linhas.length) {
       const tr = criar('tr');
       const td = celula(filtrando ? 'Nenhum pedido com os filtros da tabela.' : 'Nenhum pedido com esses filtros.', 'vazio');
-      td.colSpan = 27;
+      td.colSpan = 28;
       tr.append(td);
       linhas.push(tr);
     }

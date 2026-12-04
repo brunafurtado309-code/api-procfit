@@ -41,6 +41,12 @@
 // A prorrogação grava a data nova no próprio título (dez/2026: num título prorrogado duas vezes, o
 // "vencimento antigo" da segunda é a data nova da primeira). Então a data do título já é a correta.
 //
+// Pagamento: situação da cobrança do pedido, porque o saldo "—" vale tanto para pago quanto para
+// pedido que ainda não gerou título. Pago no caixa (cupom) · Pago no cartão (só título de
+// adquirente) · Pago (títulos do cliente quitados com recebimento) · Quitado sem recebimento
+// (zerado por cancelamento, abatimento ou desconto) · Pago em parte · Em aberto · Sem título
+// (não faturado: nenhuma cobrança no PROCFIT).
+//
 // Cliente prazo: "Boleto" quando o PEDIDO tem boleto do cliente, com a data dele (cliente_prazo_venc:
 // o boleto em aberto mais antigo ou, se todos já foram pagos, o último vencimento). Pedido sem boleto
 // segue a regra de antes, pelo cliente: "Boleto" se teve boleto nos últimos 180 dias, senão "Sem prazo".
@@ -142,6 +148,8 @@ const MONTAR_FOLLOWUP = `
         ISNULL(CF.bonificacao, 0)                         AS bonificacao,
         ISNULL(CF.freezer, 0)                             AS freezer,
         ISNULL(TS.titulos, 0)                             AS titulos,
+        ISNULL(TS.titulos_cartao, 0)                      AS titulos_cartao,
+        ISNULL(TS.recebido, 0)                            AS recebido,
         ISNULL(TS.boletos_abertos, 0)                     AS boletos_abertos,
         TS.boleto_vence                                   AS boleto_vence,
         TS.boleto_ultimo_vence                            AS boleto_ultimo_vence,
@@ -239,7 +247,18 @@ async function consultarBanco(filtros) {
              THEN DATEDIFF(day, boleto_vence, CAST(GETDATE() AS date)) END AS dias_atraso,
         -- Pedido com boleto: "Boleto" e a data dele; sem boleto: a regra do cliente (#CP)
         CASE WHEN boleto_ultimo_vence IS NOT NULL THEN 'Boleto' ELSE CP.cliente_prazo END AS cliente_prazo,
-        CONVERT(varchar(10), COALESCE(boleto_vence, boleto_ultimo_vence), 23)          AS cliente_prazo_venc
+        CONVERT(varchar(10), COALESCE(boleto_vence, boleto_ultimo_vence), 23)          AS cliente_prazo_venc,
+        recebido,
+        -- Pagamento (dez/2026): o "—" no saldo não diz se foi pago ou se ainda não tem cobrança
+        CASE
+          WHEN cupom IS NOT NULL                                 THEN 'Pago no caixa'
+          WHEN titulos = 0 AND titulos_cartao > 0                THEN 'Pago no cartão'
+          WHEN titulos > 0 AND saldo <= 0.009 AND recebido > 0.009 THEN 'Pago'
+          WHEN titulos > 0 AND saldo <= 0.009                    THEN 'Quitado sem recebimento'
+          WHEN titulos > 0 AND recebido > 0.009                  THEN 'Pago em parte'
+          WHEN titulos > 0                                       THEN 'Em aberto'
+          ELSE                                                        'Sem título'
+        END AS pagamento
       FROM #FU
       LEFT JOIN #CP CP ON CP.cliente_cod = #FU.cod_cliente
       ORDER BY dia_hora DESC, pedido DESC;
