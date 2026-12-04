@@ -32,7 +32,8 @@ const TAB_NOTA_FISCAL = 753289;
 const TAB_RENEGOCIACAO = 650512;
 const TAB_ACERTO_DESPACHO = 455510;
 
-const TITULOS_DOS_PEDIDOS = `
+// Parte 1: #TPV e #TPS (títulos e saldo de cada pedido)
+const TITULOS_E_SALDO = `
   IF OBJECT_ID('tempdb..#TPV') IS NOT NULL DROP TABLE #TPV;
   IF OBJECT_ID('tempdb..#TPS') IS NOT NULL DROP TABLE #TPS;
 
@@ -76,7 +77,11 @@ const TITULOS_DOS_PEDIDOS = `
                   THEN 1 ELSE 0 END)                                                     AS boletos_abertos,
          -- Vencimento mais antigo entre os boletos ainda em aberto (Follow-up: boleto vencido)
          MIN(CASE WHEN AD.cartao = 0 AND T.MODALIDADE = 1 AND ISNULL(S.pendente, T.VALOR) > 0.009
-                  THEN T.VENCIMENTO END)                                                 AS boleto_vence
+                  THEN T.VENCIMENTO END)                                                 AS boleto_vence,
+         -- Último vencimento entre TODOS os boletos do pedido, pagos ou não (Follow-up: Cliente prazo).
+         -- É a data que está no título hoje: quando o financeiro prorroga (tela Prorrogação de
+         -- títulos), o PROCFIT grava a data nova no próprio TITULOS_RECEBER.VENCIMENTO (dez/2026).
+         MAX(CASE WHEN AD.cartao = 0 AND T.MODALIDADE = 1 THEN T.VENCIMENTO END)          AS boleto_ultimo_vence
   INTO #TPS
   FROM #TPV TP
   JOIN TITULOS_RECEBER T WITH (NOLOCK) ON T.TITULO_RECEBER = TP.TITULO_RECEBER
@@ -93,7 +98,11 @@ const TITULOS_DOS_PEDIDOS = `
   ) AD
   GROUP BY TP.pedido;
   CREATE CLUSTERED INDEX IX_TPS ON #TPS (pedido);
+`;
 
+// Parte 2: #TPB (a última baixa de cada pedido). É a parte mais pesada; quem não mostra a baixa
+// (o Follow-up de pedidos) usa só a parte 1: TITULOS_SEM_BAIXAS.
+const BAIXAS_DOS_PEDIDOS = `
   -- Baixas dos títulos do cliente: a última de cada pedido, com quem, onde e a forma
   IF OBJECT_ID('tempdb..#TPB') IS NOT NULL DROP TABLE #TPB;
   SELECT pedido, baixas, total_baixado, dia, valor, onde, forma, usuario
@@ -136,6 +145,10 @@ const TITULOS_DOS_PEDIDOS = `
   CREATE CLUSTERED INDEX IX_TPB ON #TPB (pedido);
 `;
 
+// Completo (#TPV, #TPS e #TPB): o que as telas já usavam. Sem as baixas: só #TPV e #TPS.
+const TITULOS_DOS_PEDIDOS = TITULOS_E_SALDO + BAIXAS_DOS_PEDIDOS;
+const TITULOS_SEM_BAIXAS = TITULOS_E_SALDO;
+
 // Saldo devedor do pedido (o mesmo em todas as telas). Recebe os apelidos usados na consulta:
 //   tps = linha da #TPS; cupom = coluna do cupom válido; nota = coluna da nota válida;
 //   cancelado = condição de pedido cancelado; orcamento = condição de orçamento; valor = valor do pedido.
@@ -154,4 +167,4 @@ const saldoDevedor = ({ tps, cupom, cancelado, orcamento, valor }) => `
     ELSE ISNULL(${valor}, 0)
   END`;
 
-module.exports = { TITULOS_DOS_PEDIDOS, saldoDevedor, TAB_NOTA_FISCAL, TAB_RENEGOCIACAO, TAB_ACERTO_DESPACHO };
+module.exports = { TITULOS_DOS_PEDIDOS, TITULOS_SEM_BAIXAS, saldoDevedor, TAB_NOTA_FISCAL, TAB_RENEGOCIACAO, TAB_ACERTO_DESPACHO };

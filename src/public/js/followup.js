@@ -190,6 +190,14 @@
         if (!l.boleto_vence) return v === 'sem';
         return boletoVencido(l) === (v === 'vencido');
       } },
+    // Dias de atraso do boleto (só vem no status "Boleto emitido e enviado, atrasado")
+    { chave: 'atraso', tipo: 'opcoes',
+      opcoes: [['7', 'até 7 dias'], ['15', '8 a 15'], ['30', '16 a 30'], ['31', 'mais de 30'], ['sem', 'Sem atraso']],
+      teste: (l, v) => {
+        const d = n(l.dias_atraso);
+        if (v === 'sem') return d <= 0;
+        return { 7: d >= 1 && d <= 7, 15: d >= 8 && d <= 15, 30: d >= 16 && d <= 30, 31: d > 30 }[v];
+      } },
     { chave: 'nota', tipo: 'opcoes', opcoes: [['com', 'Com NF-e'], ['sem', 'Sem NF-e']],
       teste: (l, v) => temValor(l.nota) === (v === 'com') },
     { chave: 'cupom', tipo: 'opcoes',
@@ -400,17 +408,21 @@
         celula(moeda(l.valor)),
         celula(n(l.saldo) > 0.009 ? moeda(l.saldo) : '—', n(l.saldo) > 0.009 ? 'negativo' : ''),
         celula(l.boleto_vence ? dataBR(l.boleto_vence) : '—', boletoVencido(l) ? 'negativo' : ''),
+        celula(n(l.dias_atraso) > 0 ? `${inteiro(l.dias_atraso)} ${n(l.dias_atraso) === 1 ? 'dia' : 'dias'}` : '—',
+          n(l.dias_atraso) > 0 ? 'negativo' : ''),
         celula(l.nota ?? '—'),
         celula(l.cupom_fiscal || '—', 'esquerda'),
         celula(l.despacho ?? '—'),
-        celula(l.cliente_prazo || '—', 'esquerda'),
+        // Pedido com boleto: "Boleto · data" (a data do título, já com o ajuste do financeiro)
+        celula(l.cliente_prazo_venc ? `${l.cliente_prazo} · ${dataBR(l.cliente_prazo_venc)}` : (l.cliente_prazo || '—'),
+          n(l.dias_atraso) > 0 ? 'esquerda negativo' : 'esquerda'),
       );
       return tr;
     });
     if (!linhas.length) {
       const tr = criar('tr');
       const td = celula(filtrando ? 'Nenhum pedido com os filtros da tabela.' : 'Nenhum pedido com esses filtros.', 'vazio');
-      td.colSpan = 26;
+      td.colSpan = 27;
       tr.append(td);
       linhas.push(tr);
     }

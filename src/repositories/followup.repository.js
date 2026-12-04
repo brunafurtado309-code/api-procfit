@@ -32,6 +32,18 @@
 //                          Dez/2026: antes todo boleto em aberto era "Boleto emitido e enviado", sem
 //                          pendência; na planilha de ago-nov/2026 eram 250 pedidos e R$ 436 mil fora
 //                          das pendências, inclusive boleto vencido e não pago.              (pendência)
+//                          Dez/2026: texto "Boleto emitido e enviado, atrasado" e a coluna "Atraso"
+//                          com os dias desde o vencimento do boleto em aberto mais antigo.
+//
+// Vencimento do boleto: é o que está no título (TITULOS_RECEBER.VENCIMENTO). O vendedor muitas
+// vezes lança o boleto com a data errada (à vista ou fora do dia do cliente) e o financeiro corrige
+// na tela Prorrogação de títulos (PRORROGACOES_RECEBER_TITULOS: VENCIMENTO -> VENCIMENTO_NOVO).
+// A prorrogação grava a data nova no próprio título (dez/2026: num título prorrogado duas vezes, o
+// "vencimento antigo" da segunda é a data nova da primeira). Então a data do título já é a correta.
+//
+// Cliente prazo: "Boleto" quando o PEDIDO tem boleto do cliente, com a data dele (cliente_prazo_venc:
+// o boleto em aberto mais antigo ou, se todos já foram pagos, o último vencimento). Pedido sem boleto
+// segue a regra de antes, pelo cliente: "Boleto" se teve boleto nos últimos 180 dias, senão "Sem prazo".
 //   11. BOLETO             com saldo e com boleto em aberto ainda a vencer
 //   12. ROTA_CONFERENCIA   com saldo, é rota e está numa carga (despacho)       (pendência)
 //   13. ROTA_FORA_CONTROLE com saldo, é rota e não está em nenhuma carga        (pendência)
@@ -73,7 +85,7 @@ const STATUS = {
   FILIAIS_NEY: { texto: 'Filiais ou Ney', pendencia: false },
   PAGO: { texto: 'Pago', pendencia: false },
   SEM_NOTA: { texto: 'Finalizado, mas não foi emitida nota fiscal', pendencia: true },
-  BOLETO_VENCIDO: { texto: 'Boleto emitido e enviado, vencido e não pago', pendencia: true },
+  BOLETO_VENCIDO: { texto: 'Boleto emitido e enviado, atrasado', pendencia: true },
   BOLETO: { texto: 'Boleto emitido e enviado', pendencia: false },
   ROTA_CONFERENCIA: {
     texto: 'Pedido finalizado, com fiscal, e é de rota - Aguardando conferência de rota', pendencia: true,
@@ -132,6 +144,7 @@ const MONTAR_FOLLOWUP = `
         ISNULL(TS.titulos, 0)                             AS titulos,
         ISNULL(TS.boletos_abertos, 0)                     AS boletos_abertos,
         TS.boleto_vence                                   AS boleto_vence,
+        TS.boleto_ultimo_vence                            AS boleto_ultimo_vence,
         ISNULL(TS.pendente, 0)                            AS saldo
     FROM #BASE B
     JOIN PEDIDOS_PREVENDAS PP WITH (NOLOCK) ON PP.PEDIDO_PREVENDA = B.pedido
@@ -190,7 +203,11 @@ const MONTAR_FOLLOWUP = `
 //   mais velho que isso      espera o banco (como antes)
 //   botão "Atualizar"        espera o banco, sempre (dado de agora)
 // Dá para mudar sem mexer no código: FOLLOWUP_FRESCO_MS e FOLLOWUP_VELHO_MS no .env / no Render.
-const FRESCO_MS = Number(process.env.FOLLOWUP_FRESCO_MS) || 2 * 60 * 1000;
+// Dez/2026: com a atualização automática ligada (FOLLOWUP_AUTO_MIN, followup.service.js), o
+// guardado vale até a próxima rodada automática + 2 min, para a tela não disparar outro cálculo
+// no banco por cima do automático.
+const AUTO_MIN = Number(process.env.FOLLOWUP_AUTO_MIN ?? 10);
+const FRESCO_MS = Number(process.env.FOLLOWUP_FRESCO_MS) || (AUTO_MIN > 0 ? (AUTO_MIN + 2) : 2) * 60 * 1000;
 const VELHO_MS = Number(process.env.FOLLOWUP_VELHO_MS) || 30 * 60 * 1000;
 const MAXIMO_GUARDADOS = 6; // períodos diferentes guardados ao mesmo tempo (o mais antigo sai)
 
@@ -198,7 +215,7 @@ const guardados = new Map(); // "inicio|fim" -> { em, linhas } ou { calculando: 
 
 async function consultarBanco(filtros) {
   const pool = await getPool();
-  const { recordset } = await pool
+  const { recordsets } = await pool
     .request()
     .input('inicio', sql.VarChar(10), filtros.inicio ?? null)
     .input('fim', sql.VarChar(10), filtros.fim)
@@ -206,18 +223,37 @@ async function consultarBanco(filtros) {
     .input('vendedor', sql.Int, null)
     .input('empresa', sql.Int, null)
     .query(`
+      DECLARE @t0 datetime2 = SYSDATETIME();
       ${montarBase(PEDIDOS_DO_PERIODO)}
+      DECLARE @t1 datetime2 = SYSDATETIME();
       ${MONTAR_FOLLOWUP}
+      DECLARE @t2 datetime2 = SYSDATETIME();
 
       SELECT
         pedido, empresa, dia, cod_cliente, cliente, cod_vendedor, vendedor, cod_entrega, frete,
         valor, saldo, nota, cupom, cupom_cancelado, despacho, titulos, boletos_abertos,
         CONVERT(varchar(10), boleto_vence, 23) AS boleto_vence, devolvido,
-        etapa, status, CP.cliente_prazo
+        etapa, status,
+        -- Dias de atraso do boleto em aberto mais antigo (só no status "atrasado")
+        CASE WHEN status = 'BOLETO_VENCIDO'
+             THEN DATEDIFF(day, boleto_vence, CAST(GETDATE() AS date)) END AS dias_atraso,
+        -- Pedido com boleto: "Boleto" e a data dele; sem boleto: a regra do cliente (#CP)
+        CASE WHEN boleto_ultimo_vence IS NOT NULL THEN 'Boleto' ELSE CP.cliente_prazo END AS cliente_prazo,
+        CONVERT(varchar(10), COALESCE(boleto_vence, boleto_ultimo_vence), 23)          AS cliente_prazo_venc
       FROM #FU
       LEFT JOIN #CP CP ON CP.cliente_cod = #FU.cod_cliente
       ORDER BY dia_hora DESC, pedido DESC;
+
+      -- Tempo de cada parte (dez/2026): para saber onde otimizar
+      SELECT DATEDIFF(ms, @t0, @t1) AS base_ms, DATEDIFF(ms, @t1, @t2) AS titulos_ms,
+             (SELECT COUNT(*) FROM #P) AS pedidos;
     `);
+  const recordset = recordsets[0];
+  const [tempo] = recordsets[recordsets.length - 1] ?? [];
+  if (tempo) {
+    console.log(`Follow-up calculado no banco: ${tempo.pedidos} pedidos · base (pedido, nota, cupom, devolução) `
+      + `${tempo.base_ms} ms · títulos e status ${tempo.titulos_ms} ms`);
+  }
   return recordset;
 }
 

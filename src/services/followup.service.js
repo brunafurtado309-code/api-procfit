@@ -121,6 +121,9 @@ function completar(linha, anotado = {}) {
     alterado_em: anotado.alterado_em ?? null,
     entrega: ENTREGAS[linha.cod_entrega] ?? (linha.cod_entrega == null ? '' : `TIPO ${linha.cod_entrega}`),
     cupom_fiscal: textoCupom(linha),
+    // Excel: "Boleto · 09/12/2026" quando o pedido tem boleto (na tela, o followup.js monta igual)
+    cliente_prazo_texto: linha.cliente_prazo_venc
+      ? `${linha.cliente_prazo} · ${dataBR(linha.cliente_prazo_venc)}` : (linha.cliente_prazo ?? ''),
     status_texto: status?.texto ?? linha.status,
     pendencia: status?.pendencia ? 'Sim' : 'Não',
   };
@@ -146,6 +149,39 @@ function registrarStatus(todos, usuario) {
   historicoStatus.sincronizar(todos, usuario).catch((err) => {
     console.error(`[${new Date().toLocaleString('pt-BR')}] Follow-up sem histórico de status:`, err.message);
   });
+}
+
+// ---------- Atualização automática (dez/2026, rapidez) ----------
+// A consulta "desde o início" leva uns 20 s no banco (todo o histórico de pedidos). Para ninguém
+// esperar, a API recalcula por trás a cada FOLLOWUP_AUTO_MIN minutos (padrão 10) e logo que liga.
+// Quem abre a tela recebe na hora o último cálculo; o botão "Atualizar" continua buscando o de agora.
+// FOLLOWUP_AUTO_MIN=0 nas variáveis desliga.
+// O dia é o do Brasil: o servidor roda em UTC, e a tela manda a data final no horário de Brasília
+// (tem que ser a mesma chave do resultado guardado).
+const hojeBrasil = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+
+function manterAtualizado() {
+  const minutos = Number(process.env.FOLLOWUP_AUTO_MIN ?? 10);
+  if (!(minutos > 0)) return;
+  let rodando = false;
+  const rodar = async () => {
+    if (rodando) return; // a rodada anterior ainda não terminou
+    rodando = true;
+    const inicio = Date.now();
+    try {
+      await repo.painel(montarFiltros({ fim: hojeBrasil(), pendencia: 'todos' }), {
+        atualizar: true,
+        aoCalcular: (todos) => registrarStatus(todos, 'Atualização automática'),
+      });
+      console.log(`Follow-up atualizado por trás em ${Math.round((Date.now() - inicio) / 1000)} s`);
+    } catch (err) {
+      console.error(`[${new Date().toLocaleString('pt-BR')}] Follow-up: atualização automática falhou:`, err.message);
+    } finally {
+      rodando = false;
+    }
+  };
+  setTimeout(rodar, 10 * 1000).unref(); // 10 s depois de ligar (dá tempo de conectar no banco)
+  setInterval(rodar, minutos * 60 * 1000).unref();
 }
 
 async function painel(query, usuario) {
@@ -217,10 +253,11 @@ async function exportar(query, pedidos = null) {
       { titulo: 'VALOR PEDIDO', chave: 'valor', tipo: 'moeda', largura: 14, somar: true },
       { titulo: 'SALDO DEVEDOR', chave: 'saldo', tipo: 'moeda', largura: 14, somar: true },
       { titulo: 'VENCIMENTO BOLETO', chave: 'boleto_vence', tipo: 'data', largura: 12 },
+      { titulo: 'DIAS DE ATRASO', chave: 'dias_atraso', tipo: 'inteiro', largura: 10 },
       { titulo: 'N.º NFE', chave: 'nota', tipo: 'codigo', largura: 10 },
       { titulo: 'CUPOM FISCAL', chave: 'cupom_fiscal', largura: 24 },
       { titulo: 'DESPACHO', chave: 'despacho', tipo: 'codigo', largura: 10 },
-      { titulo: 'Cliente Prazo', chave: 'cliente_prazo', largura: 13 },
+      { titulo: 'Cliente Prazo', chave: 'cliente_prazo_texto', largura: 20 },
     ],
     linhas,
   });
@@ -297,4 +334,4 @@ async function historico(pedidoTexto) {
   return { pedido, historico: tudo };
 }
 
-module.exports = { painel, exportar, salvar, salvarLote, historico };
+module.exports = { manterAtualizado, painel, exportar, salvar, salvarLote, historico };
