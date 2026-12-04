@@ -8,6 +8,7 @@ const pagar = require('../controllers/pagar.controller');
 const clientesCredito = require('../controllers/clientes-credito.controller');
 const visaoGeral = require('../controllers/visao-geral.controller');
 const followup = require('../controllers/followup.controller');
+const boletos = require('../controllers/boletos.controller');
 
 const router = Router();
 
@@ -36,6 +37,12 @@ router.post('/follow-up/excel', RECEBER, followup.excel); // só os pedidos filt
 router.put('/follow-up/lote', RECEBER, followup.salvarLote);
 router.put('/follow-up/:pedido', RECEBER, followup.salvar);
 router.get('/follow-up/:pedido/historico', RECEBER, followup.historico);
+
+// Boletos e prazos (dez/2026): cada título dos pedidos com boleto, com todas as datas e quem mexeu
+router.get('/boletos-prazos', RECEBER, boletos.painel);
+router.get('/boletos-prazos/excel', RECEBER, boletos.excel);
+router.post('/boletos-prazos/excel', RECEBER, boletos.excel); // só os títulos filtrados na tabela (lista no corpo)
+router.get('/boletos-prazos/titulos/:id', RECEBER, boletos.manutencao);
 
 router.get('/resumo', RECEBER, controller.resumo);
 // Pedidos não pagos ainda sem título (somam no Total a receber)

@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <script src="/painel/js/sessao.js"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Boletos e prazos | Painel financeiro | Belo Norte</title>
+  <link rel="stylesheet" href="css/style.css">
+  <script src="js/modulos.js" defer></script>
+  <script src="js/estado.js" defer></script>
+  <script src="js/paginacao.js" defer></script>
+  <script src="js/pedido.js" defer></script>
+  <script src="js/boletos.js" defer></script>
+</head>
+<body class="tela-followup tela-boletos">
+  <header class="topo">
+    <div>
+      <p class="marca">Belo Norte</p>
+      <h1>Painel financeiro</h1>
+    </div>
+    <div class="topo-acoes">
+      <nav id="modulos" class="modulos" aria-label="Módulos do painel" hidden></nav>
+      <button id="trocar-chave" class="botao-texto" type="button">Trocar chave</button>
+    </div>
+  </header>
+
+  <!-- Financeiro > Contas a receber > Boletos e prazos (dez/2026): no mesmo jeito do Follow-up de
+       pedidos, uma linha por TÍTULO de cada pedido com boleto, com todas as datas e quem mexeu.
+       Regras: boletos.repository.js -->
+  <main class="conteudo conteudo--largo">
+    <section class="barra-filtros" aria-label="Filtros">
+      <div class="barra-filtros__linha">
+        <form id="form-pesquisa" class="pesquisa" role="search">
+          <label class="campo campo--busca">
+            <span class="sr-only">Encontrar título</span>
+            <input id="pesquisa-termo" type="search" maxlength="60" autocomplete="off"
+                   placeholder="Encontrar por pedido, nota, título, código ou nome do cliente">
+          </label>
+          <button type="submit">Pesquisar</button>
+          <button id="limpar-pesquisa" type="button" class="botao-secundario" hidden>Limpar</button>
+        </form>
+        <div class="barra-filtros__acoes">
+          <button id="baixar-excel" type="button" class="botao-secundario">Baixar Excel</button>
+        </div>
+      </div>
+
+      <form id="filtros" class="filtros">
+        <label>Vencimento de <input type="date" id="inicio"></label>
+        <label>até <input type="date" id="fim"></label>
+        <div class="atalhos" id="atalhos" aria-label="Períodos prontos">
+          <button type="button" class="botao-secundario" data-periodo="tudo">Todos os vencimentos</button>
+          <button type="button" class="botao-secundario" data-periodo="ult30">Venceram nos últimos 30 dias</button>
+          <button type="button" class="botao-secundario" data-periodo="prox7">Vencem em 7 dias</button>
+          <button type="button" class="botao-secundario" data-periodo="prox30">Vencem em 30 dias</button>
+          <button type="button" class="botao-secundario" data-periodo="mes">Este mês</button>
+        </div>
+        <label class="campo">
+          <span>Mostrar</span>
+          <select id="filtro-mostrar">
+            <option value="aberto">Pedidos com título em aberto</option>
+            <option value="todos">Todos os títulos</option>
+          </select>
+        </label>
+        <label class="campo">
+          <span>Forma</span>
+          <select id="filtro-forma">
+            <option value="boleto">Boleto</option>
+            <option value="todas">Todas a prazo (sem cartão)</option>
+          </select>
+        </label>
+        <button type="submit" class="filtros__aplicar">Atualizar</button>
+      </form>
+
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+    </section>
+
+    <div id="painel" hidden>
+      <section class="destaque">
+        <div class="painel-topo">
+          <div>
+            <h2>A receber em boletos</h2>
+            <span class="etiqueta-tempo" id="etiqueta-hoje">situação hoje</span>
+            <p id="total-saldo" class="valor-grande">—</p>
+            <p id="total-explica" class="explica"></p>
+          </div>
+          <dl class="indicadores">
+            <dt>Atrasado</dt>
+            <dd id="ind-atrasado">—</dd>
+            <dt>Pedidos</dt>
+            <dd id="ind-pedidos">—</dd>
+            <dt>Títulos com data mudada pelo financeiro</dt>
+            <dd id="ind-prorrogados">—</dd>
+          </dl>
+        </div>
+      </section>
+
+      <section class="bloco" aria-labelledby="titulo-situacao">
+        <div class="bloco-topo">
+          <h2 id="titulo-situacao">Situação dos títulos</h2>
+        </div>
+        <p class="bloco__descricao">A situação é a de hoje, pela data de vencimento que está no título (a que vale,
+          já com a prorrogação do financeiro). Em laranja, o que precisa de ação. Clique num cartão para ver só aqueles títulos.</p>
+        <div class="cartoes" id="cartoes"></div>
+      </section>
+
+      <section class="bloco" aria-labelledby="titulo-lista">
+        <div class="bloco-topo">
+          <h2 id="titulo-lista">Títulos</h2>
+          <button id="limpar-colunas" type="button" class="botao-texto" hidden>Limpar filtros da tabela</button>
+        </div>
+        <p class="bloco__descricao" id="explica-lista"></p>
+        <div id="paginador"></div>
+        <div class="tabela-rolagem">
+          <table class="tabela" id="tabela">
+            <thead>
+              <tr>
+                <th scope="col" class="esquerda">Situação</th>
+                <th scope="col">Atraso</th>
+                <th scope="col">Pedido</th>
+                <th scope="col">Empresa</th>
+                <th scope="col">Data do pedido</th>
+                <th scope="col" class="esquerda">Vendedor</th>
+                <th scope="col" class="esquerda">Cliente</th>
+                <th scope="col">N.º NF-e</th>
+                <th scope="col" class="esquerda">Título</th>
+                <th scope="col">Parcela</th>
+                <th scope="col" class="esquerda">Forma</th>
+                <th scope="col">Emissão</th>
+                <th scope="col">Venc. original</th>
+                <th scope="col">Venc. atual</th>
+                <th scope="col">Prorrogações</th>
+                <th scope="col" class="esquerda">Última manutenção (quem · quando)</th>
+                <th scope="col">Valor</th>
+                <th scope="col">Recebido</th>
+                <th scope="col">Saldo</th>
+                <th scope="col" class="esquerda">Última baixa (quando · onde · quem)</th>
+                <th scope="col" class="esquerda">Observação (Follow-up)</th>
+                <th scope="col">Histórico</th>
+              </tr>
+              <!-- Filtros de cada coluna (montados pelo boletos.js): agem na lista já carregada -->
+              <tr class="linha-filtros" id="linha-filtros"></tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <!-- Tudo o que aconteceu com um título: prorrogações e extrato (baixas, descontos, juros) -->
+    <dialog class="historico-followup" id="janela-titulo" aria-labelledby="titulo-janela">
+      <div class="historico-followup__topo">
+        <h2 id="titulo-janela">Título</h2>
+        <button type="button" class="botao-secundario" id="janela-fechar">Fechar</button>
+      </div>
+      <p class="bloco__descricao" id="janela-explica"></p>
+      <h3>Mudanças de vencimento (Prorrogação de títulos)</h3>
+      <div class="tabela-rolagem">
+        <table class="tabela">
+          <thead>
+            <tr>
+              <th scope="col" class="esquerda">Quando</th>
+              <th scope="col" class="esquerda">Quem</th>
+              <th scope="col">Vencia em</th>
+              <th scope="col">Passou para</th>
+              <th scope="col">Dias</th>
+              <th scope="col" class="esquerda">Motivo</th>
+            </tr>
+          </thead>
+          <tbody id="janela-prorrogacoes"></tbody>
+        </table>
+      </div>
+      <h3>Extrato do título</h3>
+      <div class="tabela-rolagem">
+        <table class="tabela">
+          <thead>
+            <tr>
+              <th scope="col">Dia</th>
+              <th scope="col" class="esquerda">Movimento</th>
+              <th scope="col">Valor</th>
+              <th scope="col" class="esquerda">Onde</th>
+              <th scope="col" class="esquerda">Forma</th>
+              <th scope="col" class="esquerda">Quem</th>
+            </tr>
+          </thead>
+          <tbody id="janela-extrato"></tbody>
+        </table>
+      </div>
+    </dialog>
+  </main>
+</body>
+</html>

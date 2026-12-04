@@ -3733,3 +3733,11 @@ dialog.historico-followup::backdrop { background: rgba(0, 0, 0, 0.55); }
 .historico-followup__topo { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
 .historico-followup__topo h2 { margin: 0; font-size: var(--texto-titulo); }
 .historico-followup .tabela td { white-space: normal; }
+
+/* Boletos e prazos (dez/2026): mesmo visual do Follow-up (tela-followup) + o que é só dela */
+.tela-boletos .tabela tr.inicio-pedido > td { border-top: 2px solid var(--verde-vivo); }
+.tela-boletos .tabela tr.linha-paga > td { opacity: 0.6; }
+.tela-boletos .tabela td.riscado { text-decoration: line-through; color: var(--tinta-suave); }
+.tela-boletos .tabela td.destaque-texto { color: var(--verde-vivo); font-weight: 700; }
+.tela-boletos .tabela td.celula-observacao { max-width: 22rem; overflow: hidden; text-overflow: ellipsis; }
+.tela-boletos .historico-followup h3 { margin: 1rem 0 0.4rem; font-size: var(--texto-mini); text-transform: uppercase; letter-spacing: 0.04em; color: var(--tinta-suave); }

@@ -1205,6 +1205,8 @@ async function mostrarPainel() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+  // Dez/2026: "Boletos e prazos" virou tela própria (boletos.html). Link antigo vai para lá.
+  if (window.location.hash === '#boletos') { window.location.replace('boletos.html'); return; }
   pedidoJanela.configurar({ setor: 'financeiro' });
 
   // Aba pedida no endereço (ex.: financeiro.html#boletos, vindo da página de Despachos)

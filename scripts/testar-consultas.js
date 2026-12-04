@@ -11,6 +11,7 @@ const faturamento = require('../src/repositories/faturamento.repository');
 const logistica = require('../src/repositories/logistica.repository');
 const servicoFinanceiro = require('../src/services/financeiro.service');
 const followup = require('../src/services/followup.service');
+const boletos = require('../src/services/boletos.service');
 
 const testes = [
   ['Contas a pagar (tela)', () => pagar.painel({ situacao: 'aberto' })],
@@ -51,6 +52,17 @@ const testes = [
     const semPessoa = lista.filter((r) => r.usuario == null).length;
     console.log(`       ${lista.length} baixas · ${Object.entries(porOrigem).map(([o, n]) => `${n} ${o}`).join(' · ')}`
       + `${semPessoa ? ` · ${semPessoa} sem pessoa identificada` : ''}`);
+  }],
+  ['Boletos e prazos (em aberto) + histórico de um título', async () => {
+    const inicio = Date.now();
+    const { totais, lista } = await boletos.painel({});
+    console.log(`       ${totais.titulos} títulos · ${totais.pedidos} pedidos · ${totais.prorrogados} com data mudada`
+      + ` · ${Math.round((Date.now() - inicio) / 1000)} s`);
+    const comProrrogacao = lista.find((l) => Number(l.prorrogacoes) > 0) ?? lista[0];
+    if (comProrrogacao) {
+      const h = await boletos.manutencao({ id: comProrrogacao.id });
+      console.log(`       título ${h.titulo.titulo}: ${h.prorrogacoes.length} prorrogações, ${h.extrato.length} movimentos`);
+    }
   }],
   ['Despachos (lista)', () => despachos.lista({})],
   ['Despachos: cargas que saíram', async () => {

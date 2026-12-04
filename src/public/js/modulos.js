@@ -83,7 +83,8 @@ const modulos = (() => {
       { titulo: 'Visão geral', pagina: 'visao-geral.html', setor: 'financeiro' },
       { titulo: 'Contas a receber', itens: [
         { titulo: 'Títulos em aberto', pagina: 'financeiro.html#titulos', aba: 'titulos', setor: 'financeiro_receber' },
-        { titulo: 'Boletos e prazos', pagina: 'financeiro.html#boletos', aba: 'boletos', setor: 'financeiro_receber' },
+        // Dez/2026: tela própria, no jeito do Follow-up (cada título do pedido, com as datas e quem mexeu)
+        { titulo: 'Boletos e prazos', pagina: 'boletos.html', setor: 'financeiro_receber' },
         { titulo: 'Recebíveis de cartão', pagina: 'financeiro.html#cartao', aba: 'cartao', setor: 'financeiro_receber' },
         { titulo: 'Clientes e crédito', pagina: 'clientes.html', setor: 'financeiro_receber' },
         // Dez/2026: a planilha "Pedidos Follow-Up" no painel (status de cada pedido e o que precisa de ação)
