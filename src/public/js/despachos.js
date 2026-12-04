@@ -577,6 +577,14 @@ function janelaAcerto() {
   return dialogo;
 }
 
+// Observação do Follow-up de pedidos (dez/2026): o texto e, embaixo, quem escreveu e quando
+function celulaObservacao(obs) {
+  if (!obs?.observacao) return td('—', 'esquerda');
+  const quando = obs.alterado_em ? new Date(obs.alterado_em).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '';
+  const quem = [obs.alterado_por, quando].filter(Boolean).join(' · ');
+  return comAuxiliar(obs.observacao, quem || null, 'esquerda');
+}
+
 function tabelaSimples(colunas, linhas, rodape) {
   const rolagem = document.createElement('div');
   rolagem.className = 'tabela-rolagem';
@@ -637,7 +645,7 @@ async function abrirAcerto(numero) {
 // opcoes.titulosAbertos: mostra a tabela de títulos já aberta
 function montarAcerto(numero, resposta, opcoes = {}) {
   {
-    const { acerto: a, notas, parcelas, cartoes, bancos = [], financeiro = [] } = resposta;
+    const { acerto: a, notas, parcelas, cartoes, bancos = [], financeiro = [], observacoes = {} } = resposta;
     // Situação de cada nota no contas a receber (o que foi pago fora do acerto e o saldo do título)
     const financeiroPorNota = new Map(financeiro.map((f) => [String(f.nota), f]));
     const tituloJanela = a.carga ? `Despacho ${a.carga}` : `Acerto ${numero}`;
@@ -788,7 +796,8 @@ function montarAcerto(numero, resposta, opcoes = {}) {
     const rotuloTotal = td('Total', 'esquerda');
     rotuloTotal.colSpan = 4;
     partes.push(tabelaSimples(
-      [['Nota', true], ['Cliente', true], ['Pedido', true], ['Como foi pago', true], ['Valor da nota'], ['Informado / pago'], ['Em aberto']],
+      [['Nota', true], ['Cliente', true], ['Pedido', true], ['Como foi pago', true], ['Valor da nota'], ['Informado / pago'], ['Em aberto'],
+        ['Observação (Follow-up)', true]],
       listaNotas.map((n) => {
         const falta = n.em_aberto;
         // Para onde foi o que faltou: os títulos desta nota gerados no acerto (ex.: "10174/Parc")
@@ -814,10 +823,11 @@ function montarAcerto(numero, resposta, opcoes = {}) {
           td(dinheiro(n.valor_nota)),
           td(dinheiro(n.pago)),
           falta > 0.01 ? comAuxiliar(dinheiro(falta), destino || null, 'negativo') : td('—'),
+          celulaObservacao(observacoes[n.pedido]),
         );
       }),
       linhaDe(rotuloTotal, td(dinheiro(totalNotas)), td(dinheiro(totalPago)),
-        td(totalFalta > 0.01 ? dinheiro(totalFalta) : '—', totalFalta > 0.01 ? 'negativo' : null)),
+        td(totalFalta > 0.01 ? dinheiro(totalFalta) : '—', totalFalta > 0.01 ? 'negativo' : null), td('')),
     ));
 
     // Títulos gerados: fechado, para quem quiser conferir
@@ -1183,7 +1193,7 @@ async function abrirDespachoJanela(carga) {
 // Monta o detalhe completo de um despacho (dados, acertos e notas) e devolve a caixa pronta
 async function montarDespacho(carga) {
   {
-    const { carga: c, notas, acertos = [], titulosDasNotas = [] } = await buscar(`despachos/cargas/${carga}`);
+    const { carga: c, notas, acertos = [], titulosDasNotas = [], observacoes = {} } = await buscar(`despachos/cargas/${carga}`);
     const detalhesAcertos = await Promise.all(acertos.map((a) => buscar(`despachos/${a.acerto}`)));
     const partes = [];
     const titulo = (texto) => {
@@ -1347,16 +1357,17 @@ async function montarDespacho(carga) {
           td(dinheiro(n.valor)),
           celulaTitulos(lista),
           td(lista.length ? (aberto > 0.009 ? dinheiro(aberto) : '—') : '—', aberto > 0.009 ? 'negativo' : null),
+          celulaObservacao(observacoes[n.pedido]),
         );
       });
       const rotulo = td(`Total (${plural(pendentes.length, 'nota', 'notas')})`, 'esquerda');
       rotulo.colSpan = 3;
       partes.push(tabelaSimples(
         [['Nota', true], ['Cliente', true], ['Pedido', true], ['Valor da nota'], ['Títulos da nota (situação · onde baixou)', true],
-          ['Em aberto']],
+          ['Em aberto'], ['Observação (Follow-up)', true]],
         linhas,
         linhaDe(rotulo, td(dinheiro(somaValor)), td(''),
-          td(somaAberto > 0.009 ? dinheiro(somaAberto) : '—', somaAberto > 0.009 ? 'negativo' : null)),
+          td(somaAberto > 0.009 ? dinheiro(somaAberto) : '—', somaAberto > 0.009 ? 'negativo' : null), td('')),
       ));
     }
 

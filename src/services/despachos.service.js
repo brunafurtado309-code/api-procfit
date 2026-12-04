@@ -2,6 +2,7 @@
 
 const AppError = require('../utils/AppError');
 const repo = require('../repositories/despachos.repository');
+const followupManual = require('../repositories/followup-acompanhamento.repository');
 const excel = require('../utils/excel');
 
 const DATA_ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -113,12 +114,31 @@ async function lista(query) {
   return { resumo, lista };
 }
 
+// Observação do Follow-up de pedidos (dez/2026): a mesma anotação que o financeiro escreve no
+// Follow-up aparece nas notas do despacho. Fica no banco do painel (Neon); se ele estiver fora,
+// o despacho abre igual, só sem as observações.
+async function observacoesDosPedidos(notas) {
+  const pedidos = [...new Set((notas ?? []).map((n) => Number(n.pedido)).filter((p) => p > 0))];
+  if (!pedidos.length) return {};
+  try {
+    const salvos = await followupManual.porPedidos(pedidos);
+    const mapa = {};
+    for (const [pedido, r] of salvos) {
+      if (r.observacao) mapa[pedido] = { observacao: r.observacao, alterado_por: r.alterado_por, alterado_em: r.alterado_em };
+    }
+    return mapa;
+  } catch (err) {
+    console.error('Despachos: observações do Follow-up indisponíveis:', err.message);
+    return {};
+  }
+}
+
 async function detalhe(query, params) {
   const numero = Number(params.acerto);
   if (!Number.isInteger(numero) || numero <= 0) throw new AppError('Número do acerto inválido');
   const dados = await repo.detalhe(numero);
   if (!dados) throw new AppError(`Acerto ${numero} não encontrado`, 404);
-  return dados;
+  return { ...dados, observacoes: await observacoesDosPedidos(dados.notas) };
 }
 
 // Excel: a mesma lista da tela (período, pesquisa e situação)
@@ -181,7 +201,7 @@ async function notasDaCarga(query, params) {
   if (!Number.isInteger(carga) || carga <= 0) throw new AppError('Número da carga inválido');
   const dados = await repo.notasDaCarga(carga);
   if (!dados.carga) throw new AppError(`Carga ${carga} não encontrada`, 404);
-  return dados;
+  return { ...dados, observacoes: await observacoesDosPedidos(dados.notas) };
 }
 
 // ----- Textos do Excel (mesmas regras da tela, em public/js/despachos.js) -----
